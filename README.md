@@ -87,23 +87,60 @@ The scanner skips these directories for performance:
 
 ```
 ProjectShelf/
-├── Cargo.toml              # Workspace manifest
+├── Cargo.toml                  # Workspace manifest
 ├── crates/
-│   ├── projman_core/       # Core library
+│   ├── projectshelf_core/      # Core library (no UI deps)
 │   │   └── src/
 │   │       ├── lib.rs
-│   │       ├── config.rs   # Configuration constants
-│   │       ├── db.rs       # SQLite database
-│   │       ├── discover.rs # Project discovery
-│   │       ├── fs_activity.rs # Filesystem mtime scanning
-│   │       ├── git.rs      # Git CLI integration
-│   │       └── models.rs   # Data structures
-│   └── projman_ui/         # Desktop UI
+│   │       ├── checklist.rs    # ROADMAP.md checkbox parser
+│   │       ├── config.rs       # Configuration constants and paths
+│   │       ├── db.rs           # SQLite database
+│   │       ├── discover.rs     # Project discovery and health checks
+│   │       ├── fs_activity.rs  # Filesystem mtime scanning
+│   │       ├── git.rs          # Git CLI integration
+│   │       ├── languages.rs    # Language breakdown
+│   │       ├── models.rs       # Data structures
+│   │       └── projfile.rs     # .projman/project.yaml sync
+│   ├── projectshelf_github/    # GitHub Projects board client + cache
+│   │   └── src/
+│   │       ├── client.rs       # GraphQL over HTTP
+│   │       ├── query.rs        # Board query and response parsing
+│   │       ├── cache.rs        # board_items / board_meta tables
+│   │       ├── token.rs        # Token lookup (env, keyring, gh CLI)
+│   │       ├── sync.rs         # Fetch-and-cache, background helper
+│   │       └── bin/projectshelf-board.rs  # CLI
+│   └── projectshelf_ui/        # Desktop UI
 │       └── src/
 │           ├── main.rs
-│           └── app.rs      # egui application
-└── spec_and_plan.md        # Design specification
+│           └── app.rs          # egui application
+└── docs/
+    ├── spec_and_plan.md        # Design specification
+    └── roadmap-format.md       # ROADMAP.md convention
 ```
+
+The crates were renamed from `projman_*`; the data directory keeps the old `projman` name (below).
+
+## GitHub board (in progress)
+
+ProjectShelf is gaining a read-only view of a GitHub Projects board (by default Ed's "Octonion HQ", `EdwardAThomson/1`). The first piece is the `projectshelf-board` CLI, which fetches the board into the same SQLite database:
+
+```bash
+cargo run -p projectshelf_github --bin projectshelf-board -- check   # which token, can it read the board?
+cargo run -p projectshelf_github --bin projectshelf-board -- sync    # fetch into the cache
+cargo run -p projectshelf_github --bin projectshelf-board -- list    # open items grouped by status
+cargo run -p projectshelf_github --bin projectshelf-board -- list --repo EdwardAThomson/ProjectShelf
+```
+
+Pick another board with an argument (`owner/number` or the board URL) or `PROJECTSHELF_BOARD`.
+
+**Token.** Looked up in this order: `$PROJECTSHELF_GITHUB_TOKEN`, the OS keyring (`projectshelf-board set-token`, which uses `secret-tool` from `libsecret-tools`), `$GITHUB_TOKEN`, `$GH_TOKEN`, then `gh auth token`.
+
+GitHub does not let fine-grained tokens (`github_pat_…`) read boards owned by a user account, only boards owned by an organization. For a personal board, use one of:
+
+- the gh CLI, after `gh auth refresh -s read:project` (nothing else to store), or
+- a classic token with `read:project`, plus `repo` if the board has items from private repos (without it those items show as hidden).
+
+ProjectShelf only reads the board; nothing is written to GitHub.
 
 ## Data Storage
 
@@ -118,6 +155,7 @@ See [`ROADMAP.md`](ROADMAP.md) — the canonical roadmap (M1–M10 shipped; what
 
 - **UI**: [egui](https://github.com/emilk/egui) via eframe
 - **Database**: [rusqlite](https://github.com/rusqlite/rusqlite) (SQLite)
+- **GitHub**: GraphQL API via [ureq](https://github.com/algesten/ureq) (blocking, no async runtime)
 - **Git**: CLI subprocess calls (reliable across systems)
 
 ## License

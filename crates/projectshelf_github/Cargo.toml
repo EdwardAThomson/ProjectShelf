@@ -1,0 +1,17 @@
+[package]
+name = "projectshelf_github"
+version.workspace = true
+edition.workspace = true
+description = "Read-only GitHub Projects (v2) board client and SQLite cache for ProjectShelf"
+
+[[bin]]
+name = "projectshelf-board"
+path = "src/bin/projectshelf-board.rs"
+
+[dependencies]
+projectshelf_core = { path = "../projectshelf_core" }
+rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+ureq = { version = "2.12", features = ["json", "proxy-from-env"] }

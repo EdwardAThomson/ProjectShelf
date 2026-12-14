@@ -1,0 +1,61 @@
+{
+  "data": {
+    "rateLimit": { "cost": 1, "remaining": 4999, "resetAt": "2026-12-14T01:00:00Z" },
+    "repositoryOwner": {
+      "projectV2": {
+        "title": "Octonion HQ",
+        "url": "https://github.com/users/EdwardAThomson/projects/1",
+        "items": {
+          "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29yOjI=" },
+          "nodes": [
+            {
+              "id": "PVTI_issue1",
+              "type": "ISSUE",
+              "isArchived": false,
+              "updatedAt": "2026-12-14T00:27:03Z",
+              "fieldValues": { "nodes": [
+                { "__typename": "ProjectV2ItemFieldTextValue", "text": "[ProjectShelf] Read the board", "field": { "name": "Title" } },
+                { "__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "In progress", "field": { "name": "Status" } },
+                { "__typename": "ProjectV2ItemFieldDateValue", "date": "2026-12-20", "field": { "name": "Target" } },
+                { "__typename": "ProjectV2ItemFieldRepositoryValue" }
+              ] },
+              "content": {
+                "__typename": "Issue",
+                "number": 2,
+                "title": "[ProjectShelf] Read the board",
+                "issueState": "OPEN",
+                "url": "https://github.com/EdwardAThomson/ProjectShelf/issues/2",
+                "updatedAt": "2026-12-14T00:26:55Z",
+                "repository": { "nameWithOwner": "EdwardAThomson/ProjectShelf" },
+                "labels": { "nodes": [ { "name": "area:projectshelf" } ] },
+                "assignees": { "nodes": [ { "login": "EdwardAThomson" } ] }
+              }
+            },
+            {
+              "id": "PVTI_pr1",
+              "type": "PULL_REQUEST",
+              "isArchived": false,
+              "updatedAt": "2026-12-14T00:30:00Z",
+              "fieldValues": { "nodes": [
+                { "__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "In review", "field": { "name": "Status" } },
+                { "__typename": "ProjectV2ItemFieldNumberValue", "number": 3, "field": { "name": "Estimate" } }
+              ] },
+              "content": {
+                "__typename": "PullRequest",
+                "number": 20,
+                "title": "[Tracking] Add ProjectShelf to projects.md",
+                "prState": "OPEN",
+                "isDraft": true,
+                "url": "https://github.com/EdwardAThomson/octonion-hq/pull/20",
+                "updatedAt": "2026-12-14T00:29:00Z",
+                "repository": { "nameWithOwner": "EdwardAThomson/octonion-hq" },
+                "labels": { "nodes": [ { "name": "area:ops" }, { "name": "waiting-on-ed" } ] },
+                "assignees": { "nodes": [] }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

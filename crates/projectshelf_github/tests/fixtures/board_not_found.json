@@ -1,0 +1,4 @@
+{
+  "data": { "rateLimit": { "cost": 1, "remaining": 4997, "resetAt": "2026-12-14T01:00:00Z" }, "repositoryOwner": { "projectV2": null } },
+  "errors": [ { "type": "NOT_FOUND", "path": ["repositoryOwner", "projectV2"], "message": "Could not resolve to a ProjectV2 with the number 99." } ]
+}

@@ -80,17 +80,17 @@ impl ProjectShelfApp {
         let (rect, _r) = ui.allocate_exact_size(egui::vec2(bar_w, 10.0), egui::Sense::hover());
         let rounding = egui::Rounding::same(5.0);
         ui.painter()
-            .rect_filled(rect, rounding, egui::Color32::from_rgb(48, 50, 54));
+            .rect_filled(rect, rounding, crate::theme::BORDER);
         if frac > 0.0 {
             let filled =
                 egui::Rect::from_min_size(rect.min, egui::vec2(bar_w * frac, rect.height()));
             ui.painter()
-                .rect_filled(filled, rounding, egui::Color32::from_rgb(96, 176, 112));
+                .rect_filled(filled, rounding, crate::theme::GOOD);
         }
         ui.add_space(3.0);
         ui.label(
             egui::RichText::new(format!("{done} / {total} done · {pct}%"))
-                .color(egui::Color32::from_rgb(165, 165, 170))
+                .color(crate::theme::MUTED)
                 .small(),
         );
         ui.add_space(6.0);
@@ -164,7 +164,7 @@ impl ProjectShelfApp {
                                     ui.spacing_mut().item_spacing.y = 4.0;
                                     for item in section.items.iter().filter(|it| !it.done) {
                                         ui.label(
-                                            egui::RichText::new(format!("○  {}", item.text))
+                                            egui::RichText::new(format!("{}  {}", crate::theme::icon::CIRCLE, item.text))
                                                 .color(egui::Color32::from_rgb(205, 205, 212)),
                                         );
                                         if let Some(detail) = &item.detail {
@@ -182,8 +182,8 @@ impl ProjectShelfApp {
                 }
                 if !any_open {
                     ui.label(
-                        egui::RichText::new("✓  All tasks complete")
-                            .color(egui::Color32::from_rgb(120, 190, 130)),
+                        egui::RichText::new(format!("{}  All tasks complete", crate::theme::icon::CHECK_CIRCLE))
+                            .color(crate::theme::GOOD),
                     );
                 }
 
@@ -231,7 +231,7 @@ impl ProjectShelfApp {
                                             ui.spacing_mut().item_spacing.y = 4.0;
                                             for item in section.items.iter().filter(|it| it.done) {
                                                 ui.label(
-                                                    egui::RichText::new(format!("✓  {}", item.text))
+                                                    egui::RichText::new(format!("{}  {}", crate::theme::icon::CHECK, item.text))
                                                         .color(egui::Color32::from_rgb(120, 128, 122))
                                                         .strikethrough(),
                                                 );

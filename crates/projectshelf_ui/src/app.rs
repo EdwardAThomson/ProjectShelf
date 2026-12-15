@@ -3,13 +3,11 @@ mod export;
 mod list;
 mod roadmap;
 mod settings;
-mod style;
 mod watcher;
 mod widgets;
 
 use self::export::*;
 use self::settings::*;
-use self::style::*;
 use self::watcher::*;
 use self::widgets::*;
 use crate::board::BoardState;
@@ -101,7 +99,9 @@ enum DetailTab {
 /// data, search, sort, or filter changes.
 struct ListRow {
     idx: usize,
-    emoji: String,
+    icon: &'static str,
+    /// Muted second line: main language · last activity.
+    subtitle: String,
     name: String,
     dirty: bool,
     icon_color: egui::Color32,
@@ -125,8 +125,7 @@ impl SortMode {
 
 impl ProjectShelfApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        configure_fonts(&cc.egui_ctx);
-        configure_style(&cc.egui_ctx);
+        crate::theme::apply(&cc.egui_ctx);
         let db = Database::open().ok();
         let projects = db
             .as_ref()
@@ -381,24 +380,37 @@ impl eframe::App for ProjectShelfApp {
 
         egui::SidePanel::left("project_list")
             .resizable(true)
-            .default_width(300.0)
-            .min_width(200.0)
+            .default_width(340.0)
+            .min_width(240.0)
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .fill(crate::theme::BG)
+                    .inner_margin(egui::Margin::symmetric(10.0, 8.0)),
+            )
             .show(ctx, |ui| {
                 self.render_project_list(ui);
             });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(&ctx.style())
+                    .inner_margin(egui::Margin::symmetric(20.0, 12.0)),
+            )
+            .show(ctx, |ui| {
             if !self.show_settings {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.main_view, MainView::Project, "Project");
-                    let mut board_label = "Board".to_string();
-                    let waiting: usize = self.board.counts.values().map(|c| c.waiting).sum();
-                    if waiting > 0 {
-                        board_label.push_str(&format!(" · {waiting} waiting on Ed"));
-                    }
-                    ui.selectable_value(&mut self.main_view, MainView::Board, board_label);
-                });
-                ui.separator();
+                let waiting: usize = self.board.counts.values().map(|c| c.waiting).sum();
+                let mut board_label = format!("{}  Board", crate::theme::icon::KANBAN);
+                if waiting > 0 {
+                    board_label.push_str(&format!("  ·  {waiting} waiting on Ed"));
+                }
+                crate::theme::tabs(
+                    ui,
+                    &mut self.main_view,
+                    &[
+                        (MainView::Project, format!("{}  Project", crate::theme::icon::FOLDER_SIMPLE)),
+                        (MainView::Board, board_label),
+                    ],
+                );
             }
             if self.show_settings {
                 self.render_settings(ui);

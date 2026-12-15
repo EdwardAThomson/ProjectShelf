@@ -1,6 +1,7 @@
 //! Details panel: header, tabs, overview, tags, notes.
 
 use super::*;
+use crate::theme;
 
 impl ProjectShelfApp {
     pub(crate) fn render_project_details(&mut self, ui: &mut egui::Ui) {
@@ -17,20 +18,38 @@ impl ProjectShelfApp {
         let pid = project.project_id.clone();
         let is_pinned = self.user_meta.get(&pid).map(|m| m.pinned).unwrap_or(false);
         let mut toggle_pin = false;
+        let icon_color = match project.primary_language.as_deref() {
+            Some(lang) => language_color(lang),
+            None => icon_kind_color(project.icon_kind.as_str()),
+        };
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.heading(format!("{} {}", project.icon_kind.emoji(), project.name));
-            if project.dirty {
-                ui.label(egui::RichText::new("●").color(egui::Color32::from_rgb(255, 150, 50)));
-            }
-            ui.add_space(8.0);
             ui.label(
-                egui::RichText::new(abbreviate_home(&project.path))
-                    .color(egui::Color32::GRAY)
-                    .small(),
+                egui::RichText::new(theme::kind_icon(&project.icon_kind))
+                    .size(24.0)
+                    .color(icon_color),
             );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.heading(&project.name);
+                    if project.dirty {
+                        theme::dot(ui, theme::WARN, 4.0).on_hover_text("Uncommitted changes");
+                    }
+                });
+                let mut sub = abbreviate_home(&project.path);
+                if let Some(b) = &project.branch {
+                    sub.push_str(&format!("   {}  {b}", theme::icon::GIT_BRANCH));
+                }
+                ui.label(theme::caption(sub));
+            });
             // Pin floats to the top-right of the panel.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let pin_label = if is_pinned { "📌 Pinned" } else { "📌 Pin" };
+                let pin_label = if is_pinned {
+                    format!("{}  Pinned", theme::icon::PUSH_PIN)
+                } else {
+                    format!("{}  Pin", theme::icon::PUSH_PIN)
+                };
                 if ui.selectable_label(is_pinned, pin_label).clicked() {
                     toggle_pin = true;
                 }
@@ -49,15 +68,15 @@ impl ProjectShelfApp {
             self.list_version = self.list_version.wrapping_add(1);
         }
 
-        ui.separator();
+        ui.add_space(8.0);
 
         ui.horizontal(|ui| {
-            if colored_button(ui, "📂 Open Folder", egui::Color32::from_rgb(100, 149, 237)).clicked() {
+            if theme::icon_button(ui, theme::icon::FOLDER_OPEN, "Open folder").clicked() {
                 let _ = std::process::Command::new("xdg-open")
                     .arg(&project.path)
                     .spawn();
             }
-            if colored_button(ui, "💻 Terminal", egui::Color32::from_rgb(80, 80, 80)).clicked() {
+            if theme::icon_button(ui, theme::icon::TERMINAL_WINDOW, "Terminal").clicked() {
                 let _ = std::process::Command::new("x-terminal-emulator")
                     .current_dir(&project.path)
                     .spawn()
@@ -74,7 +93,7 @@ impl ProjectShelfApp {
                             .spawn()
                     });
             }
-            if colored_button(ui, "📝 Open in IDE", egui::Color32::from_rgb(86, 156, 214)).clicked() {
+            if theme::icon_button(ui, theme::icon::CODE, "Open in IDE").clicked() {
                 let path = &project.path;
                 let preferred = &self.settings_preferred_ide;
                 if !preferred.is_empty() {
@@ -95,7 +114,7 @@ impl ProjectShelfApp {
                 }
             }
             if let Some(github_url) = &project.github_url {
-                if colored_button(ui, "🔗 GitHub", egui::Color32::from_rgb(110, 84, 148)).clicked() {
+                if theme::icon_button(ui, theme::icon::GITHUB_LOGO, "GitHub").clicked() {
                     let _ = std::process::Command::new("xdg-open")
                         .arg(github_url)
                         .spawn();
@@ -103,21 +122,24 @@ impl ProjectShelfApp {
             }
         });
 
-        ui.add_space(6.0);
+        ui.add_space(14.0);
 
         // Per-project tabs. Own the project so the tab bodies can take `&mut self`.
         let project = project.clone();
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.detail_tab, DetailTab::Overview, "Overview");
-            ui.selectable_value(&mut self.detail_tab, DetailTab::Roadmap, "Roadmap");
-            let board_label = match self.board.counts_for(project.github_url.as_deref()) {
-                Some(c) => format!("Board ({})", c.open),
-                None => "Board".to_string(),
-            };
-            ui.selectable_value(&mut self.detail_tab, DetailTab::Board, board_label);
-            ui.selectable_value(&mut self.detail_tab, DetailTab::Notes, "Notes");
-        });
-        ui.separator();
+        let board_label = match self.board.counts_for(project.github_url.as_deref()) {
+            Some(c) => format!("Board  {}", c.open),
+            None => "Board".to_string(),
+        };
+        theme::tabs(
+            ui,
+            &mut self.detail_tab,
+            &[
+                (DetailTab::Overview, "Overview".to_string()),
+                (DetailTab::Roadmap, "Roadmap".to_string()),
+                (DetailTab::Board, board_label),
+                (DetailTab::Notes, "Notes".to_string()),
+            ],
+        );
 
         match self.detail_tab {
             DetailTab::Overview => self.render_overview(ui, &project),
@@ -139,21 +161,20 @@ impl ProjectShelfApp {
             .as_ref()
             .and_then(|c| c.description.clone().map(|d| (d, c.source.clone())));
 
-        ui.add_space(2.0);
-        ui.heading("Description");
-        ui.add_space(6.0);
+        ui.label(crate::theme::section("Description"));
+        ui.add_space(4.0);
         match roadmap_desc {
             Some((desc, source)) => {
                 ui.label(
                     egui::RichText::new(desc)
-                        .color(egui::Color32::from_rgb(205, 205, 212)),
+                        .color(crate::theme::TEXT),
                 );
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(format!("from {source}"))
                         .small()
                         .italics()
-                        .color(egui::Color32::from_rgb(120, 120, 125)),
+                        .color(crate::theme::FAINT),
                 );
             }
             None => {
@@ -190,104 +211,93 @@ impl ProjectShelfApp {
 
         // Activity (left) and Health (right), side by side.
         ui.columns(2, |cols| {
-            cols[0].heading("Activity");
-            egui::Grid::new("activity_grid")
-                .num_columns(2)
-                .spacing([16.0, 4.0])
-                .show(&mut cols[0], |ui| {
-                    ui.label("Last Seen:");
-                    ui.label(format_timestamp(project.last_seen));
-                    ui.end_row();
-
-                    if let Some(ts) = project.last_commit_ts {
-                        ui.label("Last Commit:");
-                        ui.label(format_timestamp(ts));
+            theme::card(&mut cols[0], |ui| {
+                ui.label(theme::section("Activity"));
+                ui.add_space(4.0);
+                egui::Grid::new("activity_grid")
+                    .num_columns(2)
+                    .spacing([16.0, 6.0])
+                    .show(ui, |ui| {
+                        let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                            ui.label(theme::muted(k));
+                            ui.label(v);
+                            ui.end_row();
+                        };
+                        if let Some(ts) = project.last_commit_ts {
+                            row(ui, "Last commit", format_timestamp(ts));
+                        }
+                        if let Some(ts) = project.last_fs_activity_ts {
+                            row(ui, "Last file change", format_timestamp(ts));
+                        }
+                        row(ui, "Last scanned", format_timestamp(project.last_seen));
+                        if let Some(branch) = &project.branch {
+                            row(ui, "Branch", branch.clone());
+                        }
+                        ui.label(theme::muted("Working tree"));
+                        if project.dirty {
+                            ui.label(egui::RichText::new("Uncommitted changes").color(theme::WARN));
+                        } else {
+                            ui.label(egui::RichText::new("Clean").color(theme::GOOD));
+                        }
                         ui.end_row();
-                    }
+                    });
+            });
 
-                    if let Some(ts) = project.last_fs_activity_ts {
-                        ui.label("Last FS Activity:");
-                        ui.label(format_timestamp(ts));
-                        ui.end_row();
-                    }
-
-                    if let Some(branch) = &project.branch {
-                        ui.label("Branch:");
-                        ui.label(branch);
-                        ui.end_row();
-                    }
-
-                    ui.label("Dirty:");
-                    if project.dirty {
-                        ui.label(
-                            egui::RichText::new("Yes ●")
-                                .color(egui::Color32::from_rgb(255, 150, 50)),
-                        );
-                    } else {
-                        ui.label(
-                            egui::RichText::new("No ✓")
-                                .color(egui::Color32::from_rgb(100, 200, 100)),
-                        );
-                    }
-                    ui.end_row();
-                });
-
-            cols[1].heading("Health");
-            let health = project.health;
-            health_badge(&mut cols[1], "README", health.has_readme);
-            health_badge(&mut cols[1], "License", health.has_license);
-            health_badge(&mut cols[1], "Tests", health.has_tests);
-            health_badge(&mut cols[1], "CI", health.has_ci);
+            theme::card(&mut cols[1], |ui| {
+                ui.label(theme::section("Health"));
+                ui.add_space(4.0);
+                let health = project.health;
+                health_badge(ui, "README", health.has_readme);
+                health_badge(ui, "License", health.has_license);
+                health_badge(ui, "Tests", health.has_tests);
+                health_badge(ui, "CI", health.has_ci);
+            });
         });
 
+        ui.add_space(8.0);
+        theme::card(ui, |ui| {
+        ui.label(theme::section("Languages"));
         ui.add_space(4.0);
-        ui.separator();
-        ui.heading("Languages");
 
         if let Some(breakdown) = self.languages.get(&project.project_id) {
             let top_langs = breakdown.top_n(5);
             if top_langs.is_empty() {
                 ui.label("No code files detected");
             } else {
-                for (lang, bytes, pct) in top_langs {
-                    ui.horizontal(|ui| {
-                        let bar_width = 100.0;
-                        let filled_width = bar_width * (pct / 100.0);
-
-                        let (rect, _response) = ui.allocate_exact_size(
-                            egui::vec2(bar_width, 14.0),
-                            egui::Sense::hover(),
-                        );
-
-                        ui.painter().rect_filled(
-                            rect,
-                            2.0,
-                            egui::Color32::from_rgb(60, 60, 60),
-                        );
-
-                        let filled_rect = egui::Rect::from_min_size(
-                            rect.min,
-                            egui::vec2(filled_width, rect.height()),
-                        );
-                        ui.painter().rect_filled(
-                            filled_rect,
-                            2.0,
-                            language_color(lang),
-                        );
-
-                        ui.label(format!("{} ({:.1}%)", lang, pct));
-                        ui.label(egui::RichText::new(format_bytes(bytes)).color(egui::Color32::GRAY));
-                    });
+                // One stacked bar, then a legend.
+                let w = ui.available_width();
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 8.0), egui::Sense::hover());
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(rect, 4.0, theme::BORDER);
+                let mut x = rect.left();
+                for (lang, _, pct) in &top_langs {
+                    let seg_w = w * (pct / 100.0);
+                    let seg = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(seg_w, rect.height()));
+                    painter.rect_filled(seg, 0.0, language_color(lang));
+                    x += seg_w;
                 }
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    for (lang, bytes, pct) in &top_langs {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            theme::dot(ui, language_color(lang), 4.5);
+                            ui.label(lang.to_string());
+                            ui.label(theme::caption(format!("{pct:.1}%  ·  {}", format_bytes(*bytes))));
+                        });
+                    }
+                });
             }
         } else if let Some(lang) = &project.primary_language {
             ui.label(lang);
         } else {
             ui.label("No language data");
         }
+        });
 
         ui.add_space(6.0);
-        ui.menu_button("⬇ Export", |ui| {
+        ui.menu_button(format!("{}  Export", theme::icon::DOWNLOAD_SIMPLE), |ui| {
             if ui.button("Markdown (.md)").clicked() {
                 self.export_single(ExportFormat::Markdown, project);
                 ui.close_menu();
@@ -328,7 +338,7 @@ impl ProjectShelfApp {
                         .background_color(egui::Color32::from_rgb(60, 80, 120))
                         .color(egui::Color32::from_rgb(200, 210, 230)),
                 );
-                if ui.small_button("×").clicked() {
+                if ui.small_button(theme::icon::X).clicked() {
                     tag_to_remove = Some(tag.clone());
                 }
             }
@@ -371,8 +381,8 @@ impl ProjectShelfApp {
     /// and invalidated on scan/watch. The item list is independently scrollable.
     pub(crate) fn render_notes(&mut self, ui: &mut egui::Ui, project_id: &str, project_path: &str) {
         ui.horizontal(|ui| {
-            ui.heading("Notes");
-            if ui.small_button("💾 Save to file").clicked() {
+            ui.label(crate::theme::section("Notes"));
+            if ui.small_button(format!("{}  Save to file", theme::icon::FLOPPY_DISK)).clicked() {
                 self.save_project_file(project_id, project_path);
             }
         });

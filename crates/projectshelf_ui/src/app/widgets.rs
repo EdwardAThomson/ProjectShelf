@@ -109,23 +109,16 @@ pub(crate) fn icon_kind_color(kind: &str) -> egui::Color32 {
     }
 }
 
-pub(crate) fn colored_button(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
-    let button = egui::Button::new(
-        egui::RichText::new(text).color(egui::Color32::from_rgb(230, 230, 230))
-    ).fill(color);
-    ui.add(button)
-}
-
 /// Color for the list roadmap badge by completion: amber when there's lots to
 /// do, blue when almost done, green when complete.
 pub(crate) fn roadmap_badge_color(done: u32, total: u32) -> egui::Color32 {
     let frac = if total > 0 { done as f32 / total as f32 } else { 0.0 };
     if total > 0 && done >= total {
-        egui::Color32::from_rgb(120, 190, 130) // done
+        crate::theme::GOOD // done
     } else if frac >= 0.70 {
-        egui::Color32::from_rgb(110, 160, 240) // almost done
+        crate::theme::INFO // almost done
     } else {
-        egui::Color32::from_rgb(225, 190, 90) // lots to do
+        crate::theme::WARN // lots to do
     }
 }
 
@@ -166,14 +159,14 @@ pub(crate) fn tooltip_body(ui: &mut egui::Ui, tip: &str) {
 }
 
 pub(crate) fn health_badge(ui: &mut egui::Ui, label: &str, present: bool) {
-    let (mark, color) = if present {
-        ("✓", egui::Color32::from_rgb(100, 200, 100))
+    use crate::theme;
+    let (icon, color, text_color) = if present {
+        (theme::icon::CHECK_CIRCLE, theme::GOOD, theme::TEXT)
     } else {
-        ("✗", egui::Color32::from_rgb(150, 150, 150))
+        (theme::icon::CIRCLE, theme::FAINT, theme::MUTED)
     };
-    ui.label(
-        egui::RichText::new(format!("{mark} {label}"))
-            .color(color)
-            .background_color(egui::Color32::from_rgb(45, 45, 45)),
-    );
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(icon).color(color).size(16.0));
+        ui.label(egui::RichText::new(label).color(text_color));
+    });
 }

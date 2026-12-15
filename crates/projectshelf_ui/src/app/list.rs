@@ -1,6 +1,7 @@
 //! Project list: filtering, sorting, rows.
 
 use super::*;
+use crate::theme;
 
 impl ProjectShelfApp {
     pub(crate) fn filtered_project_indices(&self) -> Vec<usize> {
@@ -57,22 +58,38 @@ impl ProjectShelfApp {
     }
 
     pub(crate) fn render_project_list(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.heading("Projects");
+            ui.label(theme::caption(self.projects.len().to_string()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("⚙").clicked() {
+                if ui
+                    .add(egui::Button::new(theme::icon::GEAR_SIX).frame(false))
+                    .on_hover_text("Settings")
+                    .clicked()
+                {
                     self.show_settings = !self.show_settings;
+                }
+                if self.is_scanning {
+                    ui.spinner();
+                } else if ui
+                    .add(egui::Button::new(theme::icon::ARROWS_CLOCKWISE).frame(false))
+                    .on_hover_text("Rescan ~/Projects")
+                    .clicked()
+                {
+                    self.start_scan();
                 }
             });
         });
+        ui.add_space(2.0);
+
+        ui.add(
+            egui::TextEdit::singleline(&mut self.search_query)
+                .hint_text(format!("{}  Search projects", theme::icon::MAGNIFYING_GLASS))
+                .desired_width(f32::INFINITY),
+        );
 
         ui.horizontal(|ui| {
-            ui.label("🔍");
-            ui.text_edit_singleline(&mut self.search_query);
-        });
-
-        ui.horizontal(|ui| {
-            ui.label("Sort:");
             egui::ComboBox::from_id_source("sort_mode")
                 .selected_text(self.sort_mode.label())
                 .show_ui(ui, |ui: &mut egui::Ui| {
@@ -89,12 +106,7 @@ impl ProjectShelfApp {
                     );
                 });
 
-            if self.is_scanning {
-                ui.spinner();
-            } else if ui.button("⟳ Refresh").clicked() {
-                self.start_scan();
-            }
-            ui.menu_button("⬇ Export", |ui| {
+            ui.menu_button(format!("{}  Export", theme::icon::DOWNLOAD_SIMPLE), |ui| {
                 if ui.button("Markdown (.md)").clicked() {
                     self.export_report(ExportFormat::Markdown);
                     ui.close_menu();
@@ -109,19 +121,18 @@ impl ProjectShelfApp {
         if !self.export_status.is_empty() {
             ui.label(
                 egui::RichText::new(&self.export_status)
-                    .color(egui::Color32::from_rgb(100, 200, 100))
+                    .color(theme::GOOD)
                     .small(),
             );
         }
 
         if !self.all_tags.is_empty() {
             ui.horizontal(|ui| {
-                ui.label("Tag:");
-                let current = self.tag_filter.as_deref().unwrap_or("All");
+                let current = self.tag_filter.as_deref().unwrap_or("All tags");
                 egui::ComboBox::from_id_source("tag_filter")
                     .selected_text(current)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(self.tag_filter.is_none(), "All").clicked() {
+                        if ui.selectable_label(self.tag_filter.is_none(), "All tags").clicked() {
                             self.tag_filter = None;
                         }
                         for tag in &self.all_tags.clone() {
@@ -178,57 +189,20 @@ impl ProjectShelfApp {
         }
 
         let mut new_selection = self.selected_idx;
+        if new_selection.is_none() {
+            new_selection = self.list_cache.first().map(|r| r.idx);
+        }
 
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().item_spacing.y = 2.0;
                 for row in &self.list_cache {
                     let is_selected = new_selection == Some(row.idx);
-                    let resp = ui.horizontal(|ui| {
-                        if row.pinned {
-                            ui.label(egui::RichText::new("📌").size(12.0));
-                        }
-                        ui.label(egui::RichText::new(&row.emoji).color(row.icon_color).size(16.0))
-                            .on_hover_ui(|ui| tooltip_body(ui, &row.tip));
-                        if ui
-                            .selectable_label(is_selected, &row.name)
-                            .on_hover_ui(|ui| tooltip_body(ui, &row.tip))
-                            .clicked()
-                        {
-                            new_selection = Some(row.idx);
-                            self.main_view = MainView::Project;
-                        }
-                        if row.dirty {
-                            ui.label(
-                                egui::RichText::new("●")
-                                    .color(egui::Color32::from_rgb(255, 150, 50)),
-                            );
-                        }
-                        if !row.task_badge.is_empty() {
-                            ui.label(
-                                egui::RichText::new(format!("☑ {}", row.task_badge))
-                                    .color(row.task_color)
-                                    .small(),
-                            );
-                        }
-                        if let Some(c) = row.board_counts {
-                            let (text, color) = if c.waiting > 0 {
-                                (
-                                    format!("{} on board · {} waiting", c.open, c.waiting),
-                                    egui::Color32::from_rgb(230, 120, 110),
-                                )
-                            } else {
-                                (
-                                    format!("{} on board", c.open),
-                                    egui::Color32::from_rgb(170, 130, 230),
-                                )
-                            };
-                            ui.label(egui::RichText::new(text).color(color).small());
-                        }
-                    });
-                    // Whole-row hover (covers the gaps between widgets too).
-                    resp.response.on_hover_ui(|ui| tooltip_body(ui, &row.tip));
+                    if list_row(ui, row, is_selected).clicked() {
+                        new_selection = Some(row.idx);
+                        self.main_view = MainView::Project;
+                    }
                 }
             });
 
@@ -302,7 +276,14 @@ impl ProjectShelfApp {
 
             rows.push(ListRow {
                 idx,
-                emoji: p.icon_kind.emoji().to_string(),
+                icon: theme::kind_icon(&p.icon_kind),
+                subtitle: {
+                    let lang = p.primary_language.as_deref().unwrap_or("No code");
+                    match p.activity_ts() {
+                        ts if ts > 0 => format!("{lang} · {}", format_timestamp(ts)),
+                        _ => lang.to_string(),
+                    }
+                },
                 name: p.name.clone(),
                 dirty: p.dirty,
                 icon_color,
@@ -316,4 +297,105 @@ impl ProjectShelfApp {
         self.list_cache = rows;
     }
 
+}
+
+const ROW_HEIGHT: f32 = 46.0;
+
+/// One project row: icon, name and a muted subtitle on the left; badges
+/// right-aligned so they line up down the list. Painted directly so every
+/// row has the same height and the columns align.
+fn list_row(ui: &mut egui::Ui, row: &ListRow, selected: bool) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click());
+    let resp = resp.on_hover_ui(|ui| tooltip_body(ui, &row.tip));
+    let painter = ui.painter_at(rect);
+    let fill = if selected {
+        theme::ACCENT_DIM
+    } else if resp.hovered() {
+        theme::SURFACE
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect, egui::Rounding::same(6.0), fill);
+    if selected {
+        let bar = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 8.0), egui::vec2(3.0, rect.height() - 16.0));
+        painter.rect_filled(bar, egui::Rounding::same(2.0), theme::ACCENT);
+    }
+
+    let left = rect.left() + 12.0;
+    let mid = rect.center().y;
+    painter.text(
+        egui::pos2(left + 9.0, mid),
+        egui::Align2::CENTER_CENTER,
+        row.icon,
+        egui::FontId::proportional(18.0),
+        row.icon_color,
+    );
+
+    // Right-hand badges: roadmap on the name line, board on the subtitle
+    // line, both right-aligned so they form columns down the list.
+    let small = egui::FontId::proportional(12.0);
+    let badge = |text: String, color: egui::Color32, right: f32, y: f32| -> f32 {
+        let galley = painter.layout_no_wrap(text, small.clone(), color);
+        let size = galley.size() + egui::vec2(12.0, 2.0);
+        let r = egui::Rect::from_min_size(egui::pos2(right - size.x, y - size.y / 2.0), size);
+        painter.rect_filled(r, egui::Rounding::same(8.0), color.gamma_multiply(0.15));
+        painter.galley(r.min + egui::vec2(6.0, 1.0), galley, color);
+        r.left()
+    };
+    let right = rect.right() - 10.0;
+    let line1 = mid - 9.0;
+    let line2 = mid + 10.0;
+    let mut x1 = right;
+    let mut x2 = right;
+    if !row.task_badge.is_empty() {
+        x1 = badge(format!("{} {}", theme::icon::LIST_CHECKS, row.task_badge), row.task_color, right, line1) - 6.0;
+    }
+    if let Some(c) = row.board_counts {
+        let (text, color) = if c.waiting > 0 {
+            (format!("{} open · {} waiting", c.open, c.waiting), theme::ALERT)
+        } else {
+            (format!("{} open", c.open), theme::PURPLE)
+        };
+        x2 = badge(text, color, right, line2) - 6.0;
+    }
+
+    // Name and subtitle, clipped before the badges.
+    let text_left = left + 28.0;
+    let name_painter = painter.with_clip_rect(egui::Rect::from_x_y_ranges(
+        text_left..=x1.max(text_left + 40.0),
+        rect.y_range(),
+    ));
+    let sub_painter = painter.with_clip_rect(egui::Rect::from_x_y_ranges(
+        text_left..=x2.max(text_left + 40.0),
+        rect.y_range(),
+    ));
+    let mut name = row.name.clone();
+    if row.pinned {
+        name = format!("{} {name}", theme::icon::PUSH_PIN);
+    }
+    let name_color = if selected { theme::TEXT_STRONG } else { theme::TEXT };
+    let name_galley = name_painter.layout_no_wrap(
+        name,
+        egui::FontId::new(14.0, theme::semibold()),
+        name_color,
+    );
+    let name_w = name_galley.size().x;
+    let name_h = name_galley.size().y;
+    name_painter.galley(egui::pos2(text_left, line1 - name_h / 2.0), name_galley, name_color);
+    if row.dirty {
+        name_painter.circle_filled(
+            egui::pos2(text_left + name_w + 8.0, line1),
+            3.5,
+            theme::WARN,
+        );
+    }
+    sub_painter.text(
+        egui::pos2(text_left, line2),
+        egui::Align2::LEFT_CENTER,
+        &row.subtitle,
+        egui::FontId::proportional(12.0),
+        theme::MUTED,
+    );
+    resp
 }

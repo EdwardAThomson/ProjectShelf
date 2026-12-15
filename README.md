@@ -21,7 +21,11 @@ A local-first desktop application that indexes projects inside `~/Projects` and 
 
 ## Screenshots
 
-![ProjectShelf](Screenshot_20260531.png)
+![ProjectShelf: project overview](docs/screenshots/overview.png)
+
+![ProjectShelf: the board](docs/screenshots/board.png)
+
+The sample projects and board items in these screenshots are test data.
 
 ## Requirements
 
@@ -161,6 +165,8 @@ ProjectShelf only reads the board; nothing is written to GitHub.
 See [`ROADMAP.md`](ROADMAP.md) — the canonical roadmap (M1–M10 shipped; what's next + backlog).
 
 ## Tech Stack
+
+- **Look**: a custom dark theme (`crates/projectshelf_ui/src/theme.rs`), Noto Sans bundled (SIL OFL, `crates/projectshelf_ui/assets/fonts/OFL.txt`) and [Phosphor](https://phosphoricons.com) icons via `egui-phosphor`, so nothing depends on an emoji font
 
 - **UI**: [egui](https://github.com/emilk/egui) via eframe
 - **Database**: [rusqlite](https://github.com/rusqlite/rusqlite) (SQLite)

@@ -13,7 +13,7 @@ impl ProjectShelfApp {
         });
         ui.label(
             egui::RichText::new("Leave empty to use default ~/Projects")
-                .color(egui::Color32::GRAY)
+                .color(crate::theme::MUTED)
                 .small(),
         );
 
@@ -25,14 +25,14 @@ impl ProjectShelfApp {
         });
         ui.label(
             egui::RichText::new("e.g. windsurf, cursor, code, codium, subl")
-                .color(egui::Color32::GRAY)
+                .color(crate::theme::MUTED)
                 .small(),
         );
 
         ui.add_space(15.0);
 
         ui.horizontal(|ui| {
-            if ui.button("💾 Save Settings").clicked() {
+            if ui.button(format!("{}  Save settings", crate::theme::icon::FLOPPY_DISK)).clicked() {
                 save_app_settings(&AppSettings {
                     projects_root: self.settings_projects_root.clone(),
                     preferred_ide: self.settings_preferred_ide.clone(),

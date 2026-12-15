@@ -1,0 +1,56 @@
+{
+  "errors": [ { "type": "FORBIDDEN", "message": "Resource not accessible by integration", "path": ["repositoryOwner","projectV2","items","nodes",2,"content"] } ],
+  "data": {
+    "rateLimit": { "cost": 1, "remaining": 4998, "resetAt": "2026-12-14T01:00:00Z" },
+    "repositoryOwner": {
+      "projectV2": {
+        "title": "Octonion HQ",
+        "url": "https://github.com/users/EdwardAThomson/projects/1",
+        "items": {
+          "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yOjU=" },
+          "nodes": [
+            {
+              "id": "PVTI_draft1",
+              "type": "DRAFT_ISSUE",
+              "isArchived": false,
+              "updatedAt": "2026-12-10T10:00:00Z",
+              "fieldValues": { "nodes": [] },
+              "content": { "__typename": "DraftIssue", "title": "Think about Steam tags", "updatedAt": "2026-12-10T10:00:00Z" }
+            },
+            {
+              "id": "PVTI_closed1",
+              "type": "ISSUE",
+              "isArchived": true,
+              "updatedAt": "2026-12-01T10:00:00Z",
+              "fieldValues": { "nodes": [
+                { "__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "Done", "field": { "name": "Status" } }
+              ] },
+              "content": {
+                "__typename": "Issue",
+                "number": 28,
+                "title": "[Site] Old work",
+                "issueState": "CLOSED",
+                "url": "https://github.com/EdwardAThomson/octonion-software/issues/28",
+                "updatedAt": "2026-12-01T09:00:00Z",
+                "repository": { "nameWithOwner": "EdwardAThomson/octonion-software" },
+                "labels": { "nodes": [ { "name": "area:site" } ] },
+                "assignees": { "nodes": [] }
+              }
+            },
+            {
+              "id": "PVTI_hidden1",
+              "type": "ISSUE",
+              "isArchived": false,
+              "updatedAt": "2026-12-11T10:00:00Z",
+              "fieldValues": { "nodes": [
+                { "__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "Ready", "field": { "name": "Status" } }
+              ] },
+              "content": null
+            },
+            null
+          ]
+        }
+      }
+    }
+  }
+}

@@ -6,8 +6,9 @@
 
 use eframe::egui;
 use projectshelf_github::{
-    BoardCache, BoardItem, BoardMeta, BoardRef, ItemFilter, ItemKind, RepoCounts, SyncSummary,
-    WAITING_LABEL, active_repos, counts_by_repo, group_by_status, now_unix, spawn_sync,
+    BoardCache, BoardItem, BoardMeta, BoardRef, IssueProgress, ItemFilter, ItemKind, RepoCounts,
+    SyncSummary, WAITING_LABEL, active_repos, counts_by_repo, group_by_status, now_unix,
+    progress_by_repo, spawn_sync,
 };
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -23,6 +24,8 @@ pub struct BoardState {
     pub items: Vec<BoardItem>,
     pub meta: Option<BoardMeta>,
     pub counts: HashMap<String, RepoCounts>,
+    /// Issue-based roadmap progress per repo (lowercased `owner/name`).
+    pub progress: HashMap<String, IssueProgress>,
     repos: Vec<String>,
     sync_rx: Option<Receiver<Result<SyncSummary, String>>>,
     pub last_error: Option<String>,
@@ -44,6 +47,7 @@ impl BoardState {
             items: Vec::new(),
             meta: None,
             counts: HashMap::new(),
+            progress: HashMap::new(),
             repos: Vec::new(),
             sync_rx: None,
             last_error: None,
@@ -82,6 +86,7 @@ impl BoardState {
         self.items = cache.items(&self.board).unwrap_or_default();
         self.meta = cache.meta(&self.board).ok().flatten();
         self.counts = counts_by_repo(&self.items);
+        self.progress = progress_by_repo(&self.items);
         self.repos = active_repos(&self.items);
         self.version = self.version.wrapping_add(1);
     }
@@ -111,6 +116,12 @@ impl BoardState {
     /// Items for one project, by its GitHub web URL.
     pub fn counts_for(&self, github_url: Option<&str>) -> Option<RepoCounts> {
         projectshelf_github::counts_for_url(&self.counts, github_url?)
+    }
+
+    /// Issue progress for one project, by its GitHub web URL.
+    pub fn progress_for(&self, github_url: Option<&str>) -> Option<&IssueProgress> {
+        let slug = projectshelf_github::repo_slug_from_url(github_url?)?;
+        self.progress.get(&slug.to_lowercase())
     }
 
     /// Sync status line plus Sync button.
@@ -384,5 +395,51 @@ fn ago(ts: i64) -> String {
         60..=3599 => format!("{} min ago", d / 60),
         3600..=86399 => format!("{} h ago", d / 3600),
         _ => format!("{} days ago", d / 86400),
+    }
+}
+
+/// The "from issues" block at the top of the Roadmap tab.
+pub fn render_issue_progress(ui: &mut egui::Ui, p: &IssueProgress) {
+    let frac = if p.total > 0 {
+        p.done as f32 / p.total as f32
+    } else {
+        0.0
+    };
+    progress_bar(ui, frac);
+    ui.add_space(3.0);
+    let mut line = format!(
+        "{} / {} issues done · {}%",
+        p.done,
+        p.total,
+        (frac * 100.0).round() as u32
+    );
+    if p.waiting > 0 {
+        line.push_str(&format!(" · {} waiting on Ed", p.waiting));
+    }
+    ui.label(
+        egui::RichText::new(line)
+            .color(egui::Color32::from_rgb(165, 165, 170))
+            .small(),
+    );
+    if !p.open_by_status.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for (status, n) in &p.open_by_status {
+                ui.label(pill(&format!("{status} {n}"), status_color(status)));
+            }
+        });
+    }
+}
+
+/// The roadmap progress bar (shared look with the ROADMAP.md checkbox bar).
+pub fn progress_bar(ui: &mut egui::Ui, frac: f32) {
+    let bar_w = ui.available_width().min(380.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 10.0), egui::Sense::hover());
+    let rounding = egui::Rounding::same(5.0);
+    ui.painter()
+        .rect_filled(rect, rounding, egui::Color32::from_rgb(48, 50, 54));
+    if frac > 0.0 {
+        let filled = egui::Rect::from_min_size(rect.min, egui::vec2(bar_w * frac, rect.height()));
+        ui.painter()
+            .rect_filled(filled, rounding, egui::Color32::from_rgb(96, 176, 112));
     }
 }

@@ -126,7 +126,8 @@ ProjectShelf shows a read-only view of a GitHub Projects board (by default Ed's 
 
 - **Board** (top of the main panel): every open item in columns by status, with filters for project, "Waiting on Ed" and done items. Click a card to open it on GitHub.
 - **Board tab** on each project: that repo's items on the board, matched by its `git remote` URL.
-- **List badge**: the number of open board items next to each project (red when some are waiting on Ed).
+- **List badge**: "3 on board" next to each project, red with "· 1 waiting" when some wait on Ed.
+- **Roadmap progress from issues**: when a repo has issues on the board, the Roadmap tab and the ☑ list badge count those issues (closed or in Done = done; PRs are not counted, since they close issues). `ROADMAP.md` is still shown below as the narrative. Repos with no issues on the board keep using `ROADMAP.md` checkboxes.
 
 The app syncs on start when the cache is more than 15 minutes old, and on the Sync button. Syncing runs in the background; the last good copy stays on screen if it fails.
 

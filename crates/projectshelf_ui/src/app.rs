@@ -535,17 +535,18 @@ impl ProjectShelfApp {
                             );
                         }
                         if let Some(c) = row.board_counts {
-                            let color = if c.waiting > 0 {
-                                egui::Color32::from_rgb(230, 120, 110)
+                            let (text, color) = if c.waiting > 0 {
+                                (
+                                    format!("{} on board · {} waiting", c.open, c.waiting),
+                                    egui::Color32::from_rgb(230, 120, 110),
+                                )
                             } else {
-                                egui::Color32::from_rgb(170, 130, 230)
+                                (
+                                    format!("{} on board", c.open),
+                                    egui::Color32::from_rgb(170, 130, 230),
+                                )
                             };
-                            // Painted marker: the default font has no glyph for ◆.
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, egui::Rounding::same(2.0), color);
-                            ui.add_space(-4.0);
-                            ui.label(egui::RichText::new(c.open.to_string()).color(color).small());
+                            ui.label(egui::RichText::new(text).color(color).small());
                         }
                     });
                     // Whole-row hover (covers the gaps between widgets too).
@@ -571,12 +572,19 @@ impl ProjectShelfApp {
                 .get(&p.project_id)
                 .map(|m| m.pinned)
                 .unwrap_or(false);
-            let task_badge = if p.tasks.total > 0 {
-                format!("{}/{}", p.tasks.done, p.tasks.total)
+            // Roadmap progress: from the repo's board issues when it has any,
+            // else from ROADMAP.md checkboxes.
+            let issue_progress = self.board.progress_for(p.github_url.as_deref());
+            let (done, total, from_issues) = match issue_progress {
+                Some(ip) => (ip.done as u32, ip.total as u32, true),
+                None => (p.tasks.done, p.tasks.total, false),
+            };
+            let task_badge = if total > 0 {
+                format!("{done}/{total}")
             } else {
                 String::new()
             };
-            let task_color = roadmap_badge_color(p.tasks.done, p.tasks.total);
+            let task_color = roadmap_badge_color(done, total);
             let icon_color = match p.primary_language.as_deref() {
                 Some(lang) => language_color(lang),
                 None => icon_kind_color(p.icon_kind.as_str()),
@@ -595,8 +603,13 @@ impl ProjectShelfApp {
                 .map(format_timestamp)
                 .unwrap_or_else(|| "—".to_string());
             tip.push_str(&format!("\nLast commit: {when}"));
-            if p.tasks.total > 0 {
-                tip.push_str(&format!("\nRoadmap: {}/{}", p.tasks.done, p.tasks.total));
+            if total > 0 {
+                tip.push_str(&format!("\nRoadmap: {done}/{total}"));
+                tip.push_str(if from_issues {
+                    "\n  (issues on the board)"
+                } else {
+                    "\n  (ROADMAP.md checkboxes)"
+                });
             }
             let board_counts = self.board.counts_for(p.github_url.as_deref());
             if let Some(c) = board_counts {
@@ -800,7 +813,7 @@ impl ProjectShelfApp {
 
         match self.detail_tab {
             DetailTab::Overview => self.render_overview(ui, &project),
-            DetailTab::Roadmap => self.render_roadmap(ui, &project.project_id, &project.path),
+            DetailTab::Roadmap => self.render_roadmap(ui, &project),
             DetailTab::Board => self.board.render_project_tab(ui, project.github_url.as_deref()),
             DetailTab::Notes => self.render_notes(ui, &project.project_id, &project.path),
         }
@@ -1048,7 +1061,31 @@ impl ProjectShelfApp {
     /// Read-only view of the project's `ROADMAP.md` checklist. The file is the
     /// source of truth; we never write back. Parsed result is cached per project
     /// and invalidated on scan/watch. The item list is independently scrollable.
-    fn render_roadmap(&mut self, ui: &mut egui::Ui, project_id: &str, project_path: &str) {
+    fn render_roadmap(&mut self, ui: &mut egui::Ui, project: &Project) {
+        let (project_id, project_path) = (project.project_id.as_str(), project.path.as_str());
+        // Status comes from the repo's issues on the board when it has any;
+        // ROADMAP.md is then shown below as the narrative.
+        let issue_progress = self.board.progress_for(project.github_url.as_deref()).cloned();
+        if let Some(ip) = &issue_progress {
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.heading("Roadmap");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("from issues on the board")
+                            .color(egui::Color32::from_rgb(120, 120, 120))
+                            .small(),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            crate::board::render_issue_progress(ui, ip);
+            ui.add_space(4.0);
+            if ui.small_button("Show the issues").clicked() {
+                self.detail_tab = DetailTab::Board;
+            }
+            ui.add_space(10.0);
+        }
         let checklist = self
             .task_cache
             .entry(project_id.to_string())
@@ -1057,10 +1094,13 @@ impl ProjectShelfApp {
         let checklist = match checklist {
             Some(c) => c,
             None => {
+                if issue_progress.is_some() {
+                    return;
+                }
                 ui.add_space(2.0);
                 ui.heading("Roadmap");
                 ui.label(
-                    egui::RichText::new("No ROADMAP.md found")
+                    egui::RichText::new("No ROADMAP.md found, and no issues on the board")
                         .color(egui::Color32::from_rgb(130, 130, 130))
                         .italics(),
                 );
@@ -1068,11 +1108,16 @@ impl ProjectShelfApp {
             }
         };
 
+        let has_issues = issue_progress.is_some();
         ui.horizontal(|ui| {
-            ui.heading("Roadmap");
+            if has_issues {
+                ui.label(egui::RichText::new(&checklist.source).strong());
+            } else {
+                ui.heading("Roadmap");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    egui::RichText::new(&checklist.source)
+                    egui::RichText::new(if has_issues { "narrative and checkboxes" } else { checklist.source.as_str() })
                         .color(egui::Color32::from_rgb(120, 120, 120))
                         .small(),
                 );

@@ -278,3 +278,139 @@ mod tests {
         );
     }
 }
+
+/// Roadmap progress for one repository, from its issues on the board.
+/// Pull requests are left out: they normally close an issue, so counting
+/// both would double-count the work.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IssueProgress {
+    pub total: usize,
+    pub done: usize,
+    pub waiting: usize,
+    /// Open issues per status, in display order.
+    pub open_by_status: Vec<(String, usize)>,
+}
+
+impl IssueProgress {
+    pub fn open(&self) -> usize {
+        self.total - self.done
+    }
+}
+
+/// Closed, or in the Done column.
+pub fn is_done(item: &BoardItem) -> bool {
+    !item.is_open()
+        || item
+            .status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("Done"))
+}
+
+/// Progress for `repo` (`owner/name`, case-insensitive). `None` when the
+/// repo has no issues on the board, so callers can fall back to checkboxes.
+pub fn issue_progress(items: &[BoardItem], repo: &str) -> Option<IssueProgress> {
+    let issues: Vec<BoardItem> = items
+        .iter()
+        .filter(|i| {
+            i.kind == crate::model::ItemKind::Issue
+                && i.repository
+                    .as_deref()
+                    .is_some_and(|r| r.eq_ignore_ascii_case(repo))
+        })
+        .cloned()
+        .collect();
+    if issues.is_empty() {
+        return None;
+    }
+    let done = issues.iter().filter(|i| is_done(i)).count();
+    let waiting = issues
+        .iter()
+        .filter(|i| !is_done(i) && i.has_label(WAITING_LABEL))
+        .count();
+    let open_by_status = group_by_status(&issues, &ItemFilter::default())
+        .into_iter()
+        .map(|(s, g)| (s, g.len()))
+        .collect();
+    Some(IssueProgress {
+        total: issues.len(),
+        done,
+        waiting,
+        open_by_status,
+    })
+}
+
+/// [`issue_progress`] for every repository on the board, keyed by
+/// lowercased `owner/name`.
+pub fn progress_by_repo(items: &[BoardItem]) -> HashMap<String, IssueProgress> {
+    let mut repos: Vec<String> = items.iter().filter_map(|i| i.repository.clone()).collect();
+    repos.sort_by_key(|r| r.to_lowercase());
+    repos.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    repos
+        .into_iter()
+        .filter_map(|r| issue_progress(items, &r).map(|p| (r.to_lowercase(), p)))
+        .collect()
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+    use crate::model::ItemKind;
+    use std::collections::BTreeMap;
+
+    fn it(
+        kind: ItemKind,
+        repo: &str,
+        status: Option<&str>,
+        state: &str,
+        waiting: bool,
+    ) -> BoardItem {
+        BoardItem {
+            item_id: format!("{repo}{status:?}{state}{waiting}"),
+            kind,
+            number: Some(1),
+            title: "t".into(),
+            state: Some(state.into()),
+            is_draft: false,
+            url: None,
+            repository: Some(repo.into()),
+            status: status.map(str::to_string),
+            labels: if waiting {
+                vec![WAITING_LABEL.into()]
+            } else {
+                vec![]
+            },
+            assignees: vec![],
+            fields: BTreeMap::new(),
+            updated_at: None,
+            archived: false,
+        }
+    }
+
+    #[test]
+    fn counts_issues_only() {
+        let items = vec![
+            it(ItemKind::Issue, "E/a", Some("Ready"), "OPEN", true),
+            it(ItemKind::Issue, "E/a", Some("In progress"), "OPEN", false),
+            it(ItemKind::Issue, "E/a", Some("Done"), "OPEN", false),
+            it(ItemKind::Issue, "E/a", Some("Ready"), "CLOSED", true),
+            it(
+                ItemKind::PullRequest,
+                "E/a",
+                Some("In review"),
+                "OPEN",
+                false,
+            ),
+            it(ItemKind::Issue, "E/b", None, "OPEN", false),
+        ];
+        let p = issue_progress(&items, "e/A").unwrap();
+        assert_eq!((p.total, p.done, p.open(), p.waiting), (4, 2, 2, 1));
+        assert_eq!(
+            p.open_by_status,
+            vec![("In progress".to_string(), 1), ("Ready".to_string(), 1)]
+        );
+        assert!(issue_progress(&items, "E/none").is_none());
+        let all = progress_by_repo(&items);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all["e/b"].total, 1);
+    }
+}

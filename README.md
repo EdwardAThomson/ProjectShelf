@@ -120,9 +120,17 @@ ProjectShelf/
 
 The crates were renamed from `projman_*`; the data directory keeps the old `projman` name (below).
 
-## GitHub board (in progress)
+## GitHub board
 
-ProjectShelf is gaining a read-only view of a GitHub Projects board (by default Ed's "Octonion HQ", `EdwardAThomson/1`). The first piece is the `projectshelf-board` CLI, which fetches the board into the same SQLite database:
+ProjectShelf shows a read-only view of a GitHub Projects board (by default Ed's "Octonion HQ", `EdwardAThomson/1`):
+
+- **Board** (top of the main panel): every open item in columns by status, with filters for project, "Waiting on Ed" and done items. Click a card to open it on GitHub.
+- **Board tab** on each project: that repo's items on the board, matched by its `git remote` URL.
+- **List badge**: the number of open board items next to each project (red when some are waiting on Ed).
+
+The app syncs on start when the cache is more than 15 minutes old, and on the Sync button. Syncing runs in the background; the last good copy stays on screen if it fails.
+
+The `projectshelf-board` CLI does the same fetch from a terminal:
 
 ```bash
 cargo run -p projectshelf_github --bin projectshelf-board -- check   # which token, can it read the board?

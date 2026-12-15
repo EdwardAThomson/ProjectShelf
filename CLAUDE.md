@@ -45,7 +45,7 @@ Three-crate Cargo workspace (edition 2024):
 
 - **`crates/projectshelf_core`** — pure logic library, no UI deps. `lib.rs` re-exports every module flat (`pub use ...::*`), so the UI imports everything as `projectshelf_core::{...}`.
 - **`crates/projectshelf_github`** — read-only GitHub Projects (v2) board client and cache, plus the `projectshelf-board` CLI. Boards are GraphQL-only; HTTP is blocking `ureq` behind a `Transport` trait so tests replay JSON fixtures (`tests/fixtures/`). Items are cached in `board_items`/`board_meta` tables in the same `projman.sqlite` (its own `CREATE TABLE IF NOT EXISTS`, not in `db.rs`). `spawn_sync` runs a sync on a std thread and returns an mpsc receiver, matching the scan pattern. Token order: `$PROJECTSHELF_GITHUB_TOKEN` → keyring via `secret-tool` → `$GITHUB_TOKEN`/`$GH_TOKEN` → `gh auth token`. Fine-grained tokens can't read user-owned boards. The GraphQL `state` field is aliased (`issueState`/`prState`) because the two enum types conflict; validate query changes against GitHub's schema.
-- **`crates/projectshelf_ui`** — the `projectshelf` binary. All UI lives in `app.rs` (one large `ProjectShelfApp` impl); `main.rs` is just the eframe bootstrap.
+- **`crates/projectshelf_ui`** — the `projectshelf` binary. Most UI lives in `app.rs` (one large `ProjectShelfApp` impl); `board.rs` holds the board UI (`BoardState`: cache load, `spawn_sync` polling, the top-level Board screen behind `MainView::Board`, the per-project `DetailTab::Board`, and per-repo counts for list badges). Grouping/filtering logic is in `projectshelf_github::view` so it's unit-tested and shared with the CLI. `main.rs` is just the eframe bootstrap.
 
 ### Scan pipeline (`discover.rs`)
 

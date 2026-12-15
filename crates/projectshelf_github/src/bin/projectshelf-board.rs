@@ -2,10 +2,9 @@
 //! proves the token, the GraphQL fetch and the cache before any UI exists.
 
 use projectshelf_github::{
-    BoardCache, BoardItem, BoardRef, FINE_GRAINED_HINT, GithubClient, GithubError, TokenKind,
-    find_token, now_unix, store_token_in_keyring, sync_board,
+    BoardCache, BoardRef, FINE_GRAINED_HINT, GithubClient, GithubError, ItemFilter, TokenKind,
+    find_token, group_by_status, now_unix, store_token_in_keyring, sync_board,
 };
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::process::ExitCode;
 
@@ -23,16 +22,6 @@ USAGE:
 BOARD is owner/number or a board URL. Default: $PROJECTSHELF_BOARD, else EdwardAThomson/1.
 
 Token lookup order: $PROJECTSHELF_GITHUB_TOKEN, the OS keyring, $GITHUB_TOKEN, $GH_TOKEN, `gh auth token`.";
-
-/// Display order for the usual Status values; anything else follows, then no status.
-const STATUS_ORDER: &[&str] = &[
-    "In progress",
-    "In review",
-    "Ready",
-    "Todo",
-    "Backlog",
-    "Done",
-];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -187,26 +176,15 @@ fn list(board: &BoardRef, all: bool, repo: Option<&str>) -> Result<(), String> {
         ago(meta.synced_at)
     );
 
-    let shown: Vec<&BoardItem> = items
-        .iter()
-        .filter(|i| all || (!i.archived && i.is_open() && i.status.as_deref() != Some("Done")))
-        .collect();
+    let filter = ItemFilter {
+        repo: None,
+        waiting_only: false,
+        include_done: all,
+    };
+    let groups = group_by_status(&items, &filter);
+    let shown: usize = groups.iter().map(|(_, g)| g.len()).sum();
 
-    let mut groups: BTreeMap<(usize, String), Vec<&BoardItem>> = BTreeMap::new();
-    for item in &shown {
-        let status = item.status.clone().unwrap_or_else(|| "No status".into());
-        let rank = STATUS_ORDER
-            .iter()
-            .position(|s| s.eq_ignore_ascii_case(&status))
-            .unwrap_or(if item.status.is_some() {
-                STATUS_ORDER.len()
-            } else {
-                usize::MAX
-            });
-        groups.entry((rank, status)).or_default().push(item);
-    }
-
-    for ((_, status), group) in &groups {
+    for (status, group) in &groups {
         println!("\n{status} ({})", group.len());
         for i in group {
             let mut tags: Vec<String> = Vec::new();
@@ -231,7 +209,7 @@ fn list(board: &BoardRef, all: bool, repo: Option<&str>) -> Result<(), String> {
     }
     println!(
         "\n{} shown of {} cached{}",
-        shown.len(),
+        shown,
         items.len(),
         if all {
             ""

@@ -1,4 +1,5 @@
 mod app;
+mod board;
 
 use app::ProjectShelfApp;
 use eframe::NativeOptions;

@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 projectshelf_core = { path = "../projectshelf_core" }
+projectshelf_github = { path = "../projectshelf_github" }
 eframe = "0.28"
 egui = "0.28"
 notify = "6"

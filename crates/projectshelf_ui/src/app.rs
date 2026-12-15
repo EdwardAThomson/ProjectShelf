@@ -1,3 +1,4 @@
+use crate::board::BoardState;
 use eframe::egui;
 use notify::{RecursiveMode, Watcher};
 use projectshelf_core::{
@@ -50,6 +51,19 @@ pub struct ProjectShelfApp {
     /// Previous window-focus state, so we can force a repaint on focus-gain and
     /// not leave a stale frame after the window was occluded while idle.
     was_focused: bool,
+    /// The GitHub board (cache, background sync, Board screen state).
+    board: BoardState,
+    /// `board.version` the list rows were last built for.
+    board_version_seen: u64,
+    /// What the central panel shows.
+    main_view: MainView,
+}
+
+/// The central panel's content.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainView {
+    Project,
+    Board,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,6 +78,7 @@ enum SortMode {
 enum DetailTab {
     Overview,
     Roadmap,
+    Board,
     Notes,
 }
 
@@ -79,6 +94,8 @@ struct ListRow {
     pinned: bool,
     task_badge: String,
     task_color: egui::Color32,
+    /// Open board items for this project's repo (and how many wait on Ed).
+    board_counts: Option<projectshelf_github::RepoCounts>,
     tip: String,
 }
 
@@ -137,6 +154,9 @@ impl ProjectShelfApp {
             last_interaction: None,
             prewarm_rx: None,
             was_focused: false,
+            board: BoardState::new(),
+            board_version_seen: 0,
+            main_view: MainView::Project,
         };
 
         app.start_scan();
@@ -464,6 +484,10 @@ impl ProjectShelfApp {
 
         // Rebuild the cached rows only when the data / search / sort / filter
         // changed — not every frame.
+        if self.board.version != self.board_version_seen {
+            self.board_version_seen = self.board.version;
+            self.list_version = self.list_version.wrapping_add(1);
+        }
         let key = (
             self.list_version,
             self.search_query.clone(),
@@ -495,6 +519,7 @@ impl ProjectShelfApp {
                             .clicked()
                         {
                             new_selection = Some(row.idx);
+                            self.main_view = MainView::Project;
                         }
                         if row.dirty {
                             ui.label(
@@ -508,6 +533,19 @@ impl ProjectShelfApp {
                                     .color(row.task_color)
                                     .small(),
                             );
+                        }
+                        if let Some(c) = row.board_counts {
+                            let color = if c.waiting > 0 {
+                                egui::Color32::from_rgb(230, 120, 110)
+                            } else {
+                                egui::Color32::from_rgb(170, 130, 230)
+                            };
+                            // Painted marker: the default font has no glyph for ◆.
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, egui::Rounding::same(2.0), color);
+                            ui.add_space(-4.0);
+                            ui.label(egui::RichText::new(c.open.to_string()).color(color).small());
                         }
                     });
                     // Whole-row hover (covers the gaps between widgets too).
@@ -560,6 +598,13 @@ impl ProjectShelfApp {
             if p.tasks.total > 0 {
                 tip.push_str(&format!("\nRoadmap: {}/{}", p.tasks.done, p.tasks.total));
             }
+            let board_counts = self.board.counts_for(p.github_url.as_deref());
+            if let Some(c) = board_counts {
+                tip.push_str(&format!("\nBoard: {} open", c.open));
+                if c.waiting > 0 {
+                    tip.push_str(&format!(", {} waiting on Ed", c.waiting));
+                }
+            }
             if p.dirty {
                 tip.push_str("\n● Uncommitted changes");
             }
@@ -573,6 +618,7 @@ impl ProjectShelfApp {
                 pinned,
                 task_badge,
                 task_color,
+                board_counts,
                 tip,
             });
         }
@@ -743,6 +789,11 @@ impl ProjectShelfApp {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.detail_tab, DetailTab::Overview, "Overview");
             ui.selectable_value(&mut self.detail_tab, DetailTab::Roadmap, "Roadmap");
+            let board_label = match self.board.counts_for(project.github_url.as_deref()) {
+                Some(c) => format!("Board ({})", c.open),
+                None => "Board".to_string(),
+            };
+            ui.selectable_value(&mut self.detail_tab, DetailTab::Board, board_label);
             ui.selectable_value(&mut self.detail_tab, DetailTab::Notes, "Notes");
         });
         ui.separator();
@@ -750,6 +801,7 @@ impl ProjectShelfApp {
         match self.detail_tab {
             DetailTab::Overview => self.render_overview(ui, &project),
             DetailTab::Roadmap => self.render_roadmap(ui, &project.project_id, &project.path),
+            DetailTab::Board => self.board.render_project_tab(ui, project.github_url.as_deref()),
             DetailTab::Notes => self.render_notes(ui, &project.project_id, &project.path),
         }
     }
@@ -1309,6 +1361,10 @@ impl eframe::App for ProjectShelfApp {
         self.check_scan_results();
         self.check_watch_results();
         self.check_prewarm_results();
+        self.board.poll();
+        if self.board.is_syncing() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
 
         if self.is_scanning {
             ctx.request_repaint();
@@ -1347,8 +1403,22 @@ impl eframe::App for ProjectShelfApp {
             });
 
         egui::CentralPanel::default().show(ctx, |ui| {
+            if !self.show_settings {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.main_view, MainView::Project, "Project");
+                    let mut board_label = "Board".to_string();
+                    let waiting: usize = self.board.counts.values().map(|c| c.waiting).sum();
+                    if waiting > 0 {
+                        board_label.push_str(&format!(" · {waiting} waiting on Ed"));
+                    }
+                    ui.selectable_value(&mut self.main_view, MainView::Board, board_label);
+                });
+                ui.separator();
+            }
             if self.show_settings {
                 self.render_settings(ui);
+            } else if self.main_view == MainView::Board {
+                self.board.render_screen(ui);
             } else {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false; 2])

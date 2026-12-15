@@ -2616,6 +2616,7 @@ dependencies = [
  "egui",
  "notify",
  "projectshelf_core",
+ "projectshelf_github",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ pub mod model;
 pub mod query;
 pub mod sync;
 pub mod token;
+pub mod view;
 
 pub use cache::*;
 pub use client::*;
@@ -23,3 +24,4 @@ pub use error::*;
 pub use model::*;
 pub use sync::*;
 pub use token::*;
+pub use view::*;

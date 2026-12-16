@@ -113,6 +113,11 @@ ProjectShelf/
 │   │       ├── token.rs        # Token lookup (env, keyring, gh CLI)
 │   │       ├── sync.rs         # Fetch-and-cache, background helper
 │   │       └── bin/projectshelf-board.rs  # CLI
+│   ├── projectshelf_mcp/       # Read-only local MCP server
+│   │   └── src/
+│   │       ├── lib.rs          # JSON-RPC over stdio, MCP handshake
+│   │       ├── tools.rs        # The tools
+│   │       └── bin/projectshelf-mcp.rs
 │   └── projectshelf_ui/        # Desktop UI
 │       └── src/
 │           ├── main.rs
@@ -130,7 +135,7 @@ ProjectShelf shows a read-only view of a GitHub Projects board (by default Ed's 
 
 - **Board** (top of the main panel): every open item in columns by status, with filters for project, "Waiting on Ed" and done items. Click a card to open it on GitHub.
 - **Board tab** on each project: that repo's items on the board, matched by its `git remote` URL.
-- **List badge**: "3 on board" next to each project, red with "· 1 waiting" when some wait on Ed.
+- **List badge**: "3 open" under each project's name, with "· 1 waiting" in red when some wait on Ed.
 - **Roadmap progress from issues**: when a repo has issues on the board, the Roadmap tab and the ☑ list badge count those issues (closed or in Done = done; PRs are not counted, since they close issues). `ROADMAP.md` is still shown below as the narrative. Repos with no issues on the board keep using `ROADMAP.md` checkboxes.
 
 The app syncs on start when the cache is more than 15 minutes old, and on the Sync button. Syncing runs in the background; the last good copy stays on screen if it fails.
@@ -154,6 +159,48 @@ GitHub does not let fine-grained tokens (`github_pat_…`) read boards owned by 
 - a classic token with `read:project`, plus `repo` if the board has items from private repos (without it those items show as hidden).
 
 ProjectShelf only reads the board; nothing is written to GitHub.
+
+## Local MCP server (for AI models)
+
+`projectshelf-mcp` lets any local MCP client (Claude Desktop, Claude Code, Cursor, local models behind an MCP-capable runner) ask about your projects and the board. It reads ProjectShelf's local cache, so the client needs no GitHub token or setup of its own. It is read-only: it changes nothing on disk or on GitHub.
+
+Build it once:
+
+```bash
+cargo build --release -p projectshelf_mcp
+# binary: target/release/projectshelf-mcp
+```
+
+**Claude Code:**
+
+```bash
+claude mcp add projectshelf -- /path/to/ProjectShelf/target/release/projectshelf-mcp
+```
+
+**Claude Desktop** (`~/.config/Claude/claude_desktop_config.json`) or **Cursor** (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "projectshelf": {
+      "command": "/path/to/ProjectShelf/target/release/projectshelf-mcp"
+    }
+  }
+}
+```
+
+Tools:
+
+| Tool | What it answers |
+|---|---|
+| `board_summary` | When the board was last synced, open items per status, what's waiting on Ed, which repos are busiest |
+| `list_board_items` | Board items, filtered by `status`, `repo`, `waiting_on_ed`, `include_done`, `limit` |
+| `waiting_on_ed` | Open items labelled `waiting-on-ed`, by repo |
+| `list_projects` | Projects in `~/Projects` with git state, language, roadmap progress and open board items (`query` filters by name) |
+| `get_project` | One project in full: health, languages, notes, tags, open `ROADMAP.md` sections and its board items |
+| `sync_board` | Fetch a fresh copy of the board from GitHub (read-only; needs the token described above) |
+
+Data is as fresh as the last sync by the app, `projectshelf-board sync` or `sync_board`; `board_summary` says when the copy is more than 6 hours old. Projects come from the app's last scan, so open ProjectShelf once before using it.
 
 ## Data Storage
 

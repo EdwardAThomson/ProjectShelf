@@ -23,8 +23,13 @@ impl Database {
     pub fn open() -> Result<Self, DbError> {
         let data = data_dir();
         fs::create_dir_all(&data)?;
+        Self::open_at(&db_path())
+    }
 
-        let conn = Connection::open(db_path())?;
+    /// Open (and initialise) a database at a specific path. Used by tools
+    /// and tests that shouldn't touch the user's real data directory.
+    pub fn open_at(path: &std::path::Path) -> Result<Self, DbError> {
+        let conn = Connection::open(path)?;
         // WAL + synchronous=NORMAL: writes go to a write-ahead log and only
         // fsync at checkpoints instead of on every commit. SQLite's default
         // (DELETE journal + synchronous=FULL) fsyncs per commit, so a scan's

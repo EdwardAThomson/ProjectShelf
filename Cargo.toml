@@ -4,6 +4,7 @@ members = [
     "crates/projectshelf_core",
     "crates/projectshelf_ui",
     "crates/projectshelf_github",
+    "crates/projectshelf_mcp",
 ]
 
 [workspace.package]

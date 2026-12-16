@@ -29,6 +29,18 @@ impl ProjectShelfApp {
                 .small(),
         );
 
+        ui.add_space(10.0);
+
+        ui.checkbox(&mut self.board.allow_writes, "Allow changes to the board");
+        ui.label(
+            egui::RichText::new(
+                "Right-click a card on the Board to move it or mark it waiting on Ed. \
+                 Needs a token with the project scope (gh auth refresh -s project,repo).",
+            )
+            .color(crate::theme::MUTED)
+            .small(),
+        );
+
         ui.add_space(15.0);
 
         ui.horizontal(|ui| {
@@ -36,6 +48,7 @@ impl ProjectShelfApp {
                 save_app_settings(&AppSettings {
                     projects_root: self.settings_projects_root.clone(),
                     preferred_ide: self.settings_preferred_ide.clone(),
+                    allow_board_writes: self.board.allow_writes,
                 });
             }
             if ui.button("Close").clicked() {
@@ -48,6 +61,8 @@ impl ProjectShelfApp {
 pub(crate) struct AppSettings {
     pub(crate) projects_root: String,
     pub(crate) preferred_ide: String,
+    /// Off unless the user turns it on.
+    pub(crate) allow_board_writes: bool,
 }
 
 pub(crate) fn settings_path() -> std::path::PathBuf {
@@ -59,7 +74,11 @@ pub(crate) fn load_app_settings() -> AppSettings {
     if let Ok(content) = std::fs::read_to_string(&path) {
         let mut projects_root = String::new();
         let mut preferred_ide = String::new();
+        let mut allow_board_writes = false;
         for line in content.lines() {
+            if let Some(val) = line.strip_prefix("allow_board_writes = ") {
+                allow_board_writes = val.trim() == "true";
+            }
             if let Some(val) = line.strip_prefix("projects_root = ") {
                 projects_root = val.trim_matches('"').to_string();
             }
@@ -70,11 +89,13 @@ pub(crate) fn load_app_settings() -> AppSettings {
         AppSettings {
             projects_root,
             preferred_ide,
+            allow_board_writes,
         }
     } else {
         AppSettings {
             projects_root: config::projects_root().to_string_lossy().to_string(),
             preferred_ide: String::new(),
+            allow_board_writes: false,
         }
     }
 }
@@ -85,8 +106,8 @@ pub(crate) fn save_app_settings(settings: &AppSettings) {
         let _ = std::fs::create_dir_all(parent);
     }
     let content = format!(
-        "projects_root = \"{}\"\npreferred_ide = \"{}\"\n",
-        settings.projects_root, settings.preferred_ide
+        "projects_root = \"{}\"\npreferred_ide = \"{}\"\nallow_board_writes = {}\n",
+        settings.projects_root, settings.preferred_ide, settings.allow_board_writes
     );
     let _ = std::fs::write(path, content);
 }

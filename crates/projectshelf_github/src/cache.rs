@@ -170,6 +170,38 @@ impl BoardCache {
         )
     }
 
+    /// Mirror a Status change made on GitHub.
+    pub fn set_item_status(
+        &mut self,
+        board: &BoardRef,
+        item_id: &str,
+        status: &str,
+    ) -> Result<(), GithubError> {
+        self.conn.execute(
+            "UPDATE board_items SET status = ?3 WHERE board = ?1 AND item_id = ?2",
+            params![board.key(), item_id, status],
+        )?;
+        Ok(())
+    }
+
+    /// Mirror a label change made on GitHub.
+    pub fn set_item_labels(
+        &mut self,
+        board: &BoardRef,
+        item_id: &str,
+        labels: &[String],
+    ) -> Result<(), GithubError> {
+        self.conn.execute(
+            "UPDATE board_items SET labels = ?3 WHERE board = ?1 AND item_id = ?2",
+            params![
+                board.key(),
+                item_id,
+                serde_json::to_string(labels).unwrap_or_else(|_| "[]".into())
+            ],
+        )?;
+        Ok(())
+    }
+
     fn query_items(
         &self,
         sql: &str,

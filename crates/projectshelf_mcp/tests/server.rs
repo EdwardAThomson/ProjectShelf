@@ -2,11 +2,17 @@
 //! database. No network: `allow_network` is off.
 
 use projectshelf_core::{Database, HealthChecks, IconKind, Project, TaskProgress};
-use projectshelf_github::{Board, BoardCache, BoardItem, BoardRef, ItemKind, now_unix};
+use projectshelf_github::{
+    ADD_COMMENT_MUTATION, ADD_LABEL_MUTATION, Board, BoardCache, BoardItem, BoardRef,
+    CONTENT_QUERY, GithubError, ItemKind, SET_STATUS_MUTATION, STATUS_FIELD_QUERY, Transport,
+    now_unix,
+};
 use projectshelf_mcp::{PROTOCOL_VERSIONS, Server, tools::Store};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -67,6 +73,10 @@ fn project(dir: &std::path::Path, name: &str, repo: Option<&str>) -> Project {
 /// A server over: two projects (one with a ROADMAP.md, one without a
 /// repo) and a board with items in two repos.
 fn server(synced: bool) -> Server {
+    Server::new(store(synced))
+}
+
+fn store(synced: bool) -> Store {
     let dir = temp_dir("srv");
     let db_path = dir.join("projman.sqlite");
     let db = Database::open_at(&db_path).unwrap();
@@ -129,12 +139,48 @@ fn server(synced: bool) -> Server {
             )
             .unwrap();
     }
-    Server::new(Store {
+    Store {
         db,
         cache,
         board,
         allow_network: false,
-    })
+        allow_writes: false,
+        transport: None,
+    }
+}
+
+/// Answers the write queries like GitHub would and records what was sent.
+#[derive(Clone, Default)]
+struct FakeGithub(Rc<RefCell<Vec<Value>>>);
+
+impl Transport for FakeGithub {
+    fn post_graphql(&self, body: &Value) -> Result<Value, GithubError> {
+        self.0.borrow_mut().push(body.clone());
+        let q = body["query"].as_str().unwrap();
+        Ok(if q == STATUS_FIELD_QUERY {
+            json!({ "data": { "repositoryOwner": { "projectV2": { "id": "PVT_1", "field": {
+                "id": "F_status",
+                "options": [{ "id": "o_prog", "name": "In progress" }, { "id": "o_rev", "name": "In review" }, { "id": "o_done", "name": "Done" }]
+            } } } } })
+        } else if q == CONTENT_QUERY {
+            json!({ "data": { "repository": { "issueOrPullRequest": { "id": "I_9" }, "label": { "id": "L_wait" } } } })
+        } else if q == ADD_COMMENT_MUTATION {
+            json!({ "data": { "addComment": { "commentEdge": { "node": { "url": "https://github.com/c/1" } } } } })
+        } else {
+            json!({ "data": {} })
+        })
+    }
+}
+
+/// A server with writes on, talking to a fake GitHub.
+fn writing_server() -> (Server, FakeGithub) {
+    let fake = FakeGithub::default();
+    let s = Store {
+        allow_writes: true,
+        transport: Some(Box::new(fake.clone())),
+        ..store(true)
+    };
+    (Server::new(s), fake)
 }
 
 fn rpc(server: &mut Server, id: i64, method: &str, params: Value) -> Value {
@@ -316,4 +362,116 @@ fn sync_is_refused_without_network() {
     let mut s = server(true);
     let (err, _) = call(&mut s, "sync_board", json!({}));
     assert!(err);
+}
+
+const WRITE_TOOLS: [&str; 3] = ["set_item_status", "set_waiting_on_ed", "comment_on_item"];
+
+fn tool_names(server: &mut Server) -> Vec<String> {
+    rpc(server, 7, "tools/list", json!({}))["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn write_tools_are_hidden_and_refused_by_default() {
+    let mut s = server(true);
+    let names = tool_names(&mut s);
+    for t in WRITE_TOOLS {
+        assert!(
+            !names.iter().any(|n| n == t),
+            "{t} offered without --allow-writes"
+        );
+        let r = rpc(
+            &mut s,
+            8,
+            "tools/call",
+            json!({ "name": t, "arguments": { "item": "ProjectShelf#8", "status": "Done", "waiting": true, "body": "x" } }),
+        );
+        assert_eq!(r["error"]["code"], -32602, "{t}");
+    }
+    let init = rpc(&mut s, 1, "initialize", json!({}));
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("read-only")
+    );
+}
+
+#[test]
+fn write_tools_are_offered_with_allow_writes() {
+    let (mut s, _) = writing_server();
+    let r = rpc(&mut s, 5, "tools/list", json!({}));
+    for t in r["result"]["tools"].as_array().unwrap() {
+        let write = WRITE_TOOLS.contains(&t["name"].as_str().unwrap());
+        assert_eq!(t["annotations"]["readOnlyHint"], !write, "{}", t["name"]);
+    }
+    assert_eq!(tool_names(&mut s).len(), 9);
+}
+
+#[test]
+fn set_item_status_writes_and_updates_the_cache() {
+    let (mut s, fake) = writing_server();
+    let (err, v) = call(
+        &mut s,
+        "set_item_status",
+        json!({ "item": "ProjectShelf#8", "status": "in review" }),
+    );
+    assert!(!err, "{v}");
+    assert_eq!(v["status_before"], "In progress");
+    assert_eq!(v["status"], "In review");
+    let sent = fake.0.borrow();
+    let m = sent
+        .iter()
+        .find(|b| b["query"] == SET_STATUS_MUTATION)
+        .expect("mutation sent");
+    assert_eq!(m["variables"]["option"], "o_rev");
+    assert_eq!(m["variables"]["item"], "PVTI_EdwardAThomson/ProjectShelf_8");
+    drop(sent);
+
+    // The next read reflects it without a sync.
+    let (_, v) = call(&mut s, "list_board_items", json!({ "status": "In review" }));
+    assert_eq!(v["total"], 1);
+}
+
+#[test]
+fn set_waiting_on_ed_adds_the_label() {
+    let (mut s, fake) = writing_server();
+    let (err, v) = call(
+        &mut s,
+        "set_waiting_on_ed",
+        json!({ "item": "octonion-software#35", "waiting": true }),
+    );
+    assert!(!err, "{v}");
+    assert!(
+        fake.0
+            .borrow()
+            .iter()
+            .any(|b| b["query"] == ADD_LABEL_MUTATION)
+    );
+    let (_, v) = call(&mut s, "waiting_on_ed", json!({}));
+    assert_eq!(v["total"], 2);
+}
+
+#[test]
+fn comment_and_unknown_item() {
+    let (mut s, _) = writing_server();
+    let (err, v) = call(
+        &mut s,
+        "comment_on_item",
+        json!({ "item": "ProjectShelf#9", "body": "Tested on the laptop." }),
+    );
+    assert!(!err, "{v}");
+    assert_eq!(v["comment_url"], "https://github.com/c/1");
+
+    let (err, msg) = call(
+        &mut s,
+        "set_item_status",
+        json!({ "item": "ProjectShelf#404", "status": "Done" }),
+    );
+    assert!(err);
+    assert!(msg.as_str().unwrap().contains("sync_board"));
 }

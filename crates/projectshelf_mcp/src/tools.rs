@@ -1,12 +1,14 @@
-//! The tools. All read-only: they read ProjectShelf's SQLite cache and the
-//! projects' own files; `sync_board` reads from GitHub into the cache.
+//! The tools. By default all read-only: they read ProjectShelf's SQLite
+//! cache and the projects' own files; `sync_board` reads from GitHub into the
+//! cache. With `--allow-writes`, three more tools change the board: an
+//! item's Status, its waiting-on-ed label, and comments.
 
 use crate::time::{ago, iso_utc};
 use projectshelf_core::{Database, Project, parse_checklist};
 use projectshelf_github::{
-    BoardCache, BoardItem, BoardRef, GithubClient, ItemFilter, STATUS_ORDER, WAITING_LABEL,
-    find_token, group_by_status, is_active, issue_progress, now_unix, repo_slug_from_url,
-    sync_board,
+    BoardCache, BoardItem, BoardRef, GithubClient, HttpTransport, ItemFilter, STATUS_ORDER,
+    Transport, WAITING_LABEL, apply_comment, apply_label, apply_status, find_item, find_token,
+    group_by_status, is_active, issue_progress, now_unix, repo_slug_from_url, sync_board,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -18,8 +20,13 @@ pub struct Store {
     pub db: Database,
     pub cache: BoardCache,
     pub board: BoardRef,
-    /// Whether `sync_board` may reach GitHub (off in tests).
+    /// Whether tools may reach GitHub at all (off in tests).
     pub allow_network: bool,
+    /// Whether the write tools are offered (`--allow-writes`).
+    pub allow_writes: bool,
+    /// How to reach GitHub. `None` until first needed, then a token-backed
+    /// HTTP transport; tests put a fake here.
+    pub transport: Option<Box<dyn Transport>>,
 }
 
 impl Store {
@@ -30,7 +37,23 @@ impl Store {
             cache: BoardCache::open_default().map_err(|e| e.to_string())?,
             board: BoardRef::from_env_or_default()?,
             allow_network: true,
+            allow_writes: false,
+            transport: None,
         })
+    }
+
+    /// A client for GitHub, looking up the token on first use.
+    fn client(&mut self) -> Result<GithubClient<&dyn Transport>, String> {
+        if self.transport.is_none() {
+            if !self.allow_network {
+                return Err("This server is not allowed to reach GitHub.".into());
+            }
+            let token = find_token().map_err(|e| e.to_string())?;
+            self.transport = Some(Box::new(HttpTransport::new(token)));
+        }
+        Ok(GithubClient::new(
+            self.transport.as_deref().expect("set above"),
+        ))
     }
 
     fn projects(&self) -> Result<Vec<Project>, String> {
@@ -52,7 +75,79 @@ fn read_only(title: &str, open_world: bool) -> Value {
     })
 }
 
-pub fn definitions() -> Value {
+fn writes(title: &str, idempotent: bool) -> Value {
+    json!({
+        "title": title,
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": idempotent,
+        "openWorldHint": true,
+    })
+}
+
+/// The tools on offer: the read tools, plus the write tools when allowed.
+pub fn definitions(allow_writes: bool) -> Value {
+    let mut tools = read_definitions();
+    if allow_writes && let Some(list) = tools.as_array_mut() {
+        list.extend(write_definitions().as_array().cloned().unwrap_or_default());
+    }
+    tools
+}
+
+const ITEM_ARG: &str = "The board item: \"repo#12\" or \"owner/repo#12\" (as in the ref field of \
+list_board_items), or its GitHub URL.";
+
+fn write_definitions() -> Value {
+    json!([
+        {
+            "name": "set_item_status",
+            "description": "Move a board item to another Status column (e.g. \"In progress\", \
+                \"In review\", \"Done\") on GitHub. Only change what Ed asked for.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "item": { "type": "string", "description": ITEM_ARG },
+                    "status": { "type": "string", "description": "The new Status, as the board names it" }
+                },
+                "required": ["item", "status"],
+                "additionalProperties": false
+            },
+            "annotations": writes("Set item status", true),
+        },
+        {
+            "name": "set_waiting_on_ed",
+            "description": "Add or remove the waiting-on-ed label on an issue or PR, which puts it in \
+                or takes it out of Ed's \"Waiting on Ed\" view.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "item": { "type": "string", "description": ITEM_ARG },
+                    "waiting": { "type": "boolean", "description": "true to add the label, false to remove it" }
+                },
+                "required": ["item", "waiting"],
+                "additionalProperties": false
+            },
+            "annotations": writes("Set waiting on Ed", true),
+        },
+        {
+            "name": "comment_on_item",
+            "description": "Post a comment on an issue or PR on the board, as the owner of the token \
+                (Ed). Comments are public on public repos; keep secrets and email addresses out.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "item": { "type": "string", "description": ITEM_ARG },
+                    "body": { "type": "string", "description": "Markdown comment" }
+                },
+                "required": ["item", "body"],
+                "additionalProperties": false
+            },
+            "annotations": writes("Comment on item", false),
+        },
+    ])
+}
+
+fn read_definitions() -> Value {
     json!([
         {
             "name": "board_summary",
@@ -123,9 +218,9 @@ pub fn definitions() -> Value {
     ])
 }
 
-/// Whether `name` is one of this server's tools.
-pub fn exists(name: &str) -> bool {
-    definitions()
+/// Whether `name` is one of the tools on offer.
+pub fn exists(name: &str, allow_writes: bool) -> bool {
+    definitions(allow_writes)
         .as_array()
         .is_some_and(|tools| tools.iter().any(|t| t["name"] == name))
 }
@@ -138,6 +233,12 @@ pub fn call(store: &mut Store, name: &str, args: &Value) -> Result<Value, String
         "list_projects" => list_projects(store, args),
         "get_project" => get_project(store, args),
         "sync_board" => sync(store),
+        "set_item_status" | "set_waiting_on_ed" | "comment_on_item" if !store.allow_writes => Err(
+            "Changing the board is turned off. Ed can turn it on by adding --allow-writes to this server's command.".into(),
+        ),
+        "set_item_status" => set_item_status(store, args),
+        "set_waiting_on_ed" => set_waiting(store, args),
+        "comment_on_item" => comment(store, args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -483,13 +584,87 @@ fn get_project(store: &Store, args: &Value) -> Result<Value, String> {
 }
 
 fn sync(store: &mut Store) -> Result<Value, String> {
-    if !store.allow_network {
-        return Err("sync_board is disabled in this server.".into());
-    }
-    let token = find_token().map_err(|e| e.to_string())?;
-    let client = GithubClient::with_token(token);
-    let s = sync_board(&client, &mut store.cache, &store.board).map_err(|e| e.to_string())?;
+    let board = store.board.clone();
+    let transport = take_transport(store)?;
+    let result = sync_board(&GithubClient::new(&*transport), &mut store.cache, &board);
+    store.transport = Some(transport);
+    let s = result.map_err(|e| e.to_string())?;
     let mut summary = board_summary(store)?;
     summary["sync"] = json!({ "items": s.item_count, "pages": s.pages, "warnings": s.warnings });
     Ok(summary)
+}
+
+/// Borrow the transport out of the store so the cache can be borrowed
+/// mutably alongside it; callers put it back.
+fn take_transport(store: &mut Store) -> Result<Box<dyn Transport>, String> {
+    store.client()?;
+    Ok(store.transport.take().expect("client() sets it"))
+}
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("missing \"{key}\""))
+}
+
+/// The cached item for `args.item`, with a hint when it isn't cached.
+fn item_arg(store: &Store, args: &Value) -> Result<BoardItem, String> {
+    let reference = str_arg(args, "item")?;
+    let items = store.items()?;
+    find_item(&items, reference).cloned().ok_or_else(|| {
+        format!(
+            "{reference:?} is not on the board as last synced. Use a ref from list_board_items \
+             (like \"ProjectShelf#10\"), or call sync_board if it was added recently."
+        )
+    })
+}
+
+/// Run a write with the transport and the cache both available.
+fn with_writer<R>(
+    store: &mut Store,
+    f: impl FnOnce(
+        &GithubClient<&dyn Transport>,
+        &mut BoardCache,
+        &BoardRef,
+    ) -> Result<R, projectshelf_github::GithubError>,
+) -> Result<R, String> {
+    let board = store.board.clone();
+    let transport = take_transport(store)?;
+    let result = f(&GithubClient::new(&*transport), &mut store.cache, &board);
+    store.transport = Some(transport);
+    result.map_err(|e| e.to_string())
+}
+
+fn set_item_status(store: &mut Store, args: &Value) -> Result<Value, String> {
+    let item = item_arg(store, args)?;
+    let status = str_arg(args, "status")?;
+    let before = item.status.clone();
+    let after = with_writer(store, |c, cache, board| {
+        apply_status(c, cache, board, &item, status)
+    })?;
+    Ok(
+        json!({ "item": item.reference(), "title": item.title, "status_before": before, "status": after, "url": item.url }),
+    )
+}
+
+fn set_waiting(store: &mut Store, args: &Value) -> Result<Value, String> {
+    let item = item_arg(store, args)?;
+    let waiting = args
+        .get("waiting")
+        .and_then(Value::as_bool)
+        .ok_or("missing \"waiting\" (true or false)")?;
+    with_writer(store, |c, cache, board| {
+        apply_label(c, cache, board, &item, WAITING_LABEL, waiting)
+    })?;
+    Ok(
+        json!({ "item": item.reference(), "title": item.title, "waiting_on_ed": waiting, "url": item.url }),
+    )
+}
+
+fn comment(store: &mut Store, args: &Value) -> Result<Value, String> {
+    let item = item_arg(store, args)?;
+    let body = str_arg(args, "body")?;
+    let url = with_writer(store, |c, _, _| apply_comment(c, &item, body))?;
+    Ok(json!({ "item": item.reference(), "title": item.title, "comment_url": url }))
 }

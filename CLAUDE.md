@@ -20,11 +20,16 @@ cargo build --release
 cargo check
 cargo clippy
 
-# Tests (only the checklist parser has them so far)
-cargo test -p projectshelf_core
+# Tests
+cargo test -p projectshelf_core      # checklist parser
+cargo test -p projectshelf_github    # board client, cache, view (fixtures)
+cargo test -p projectshelf_mcp       # MCP server over a seeded temp DB
+
+# Local MCP server (stdio)
+cargo run -p projectshelf_mcp --bin projectshelf-mcp
 ```
 
-The only tests in the repo are unit tests for the markdown checklist parser (`checklist.rs`). `cargo test` otherwise runs ~zero tests.
+Tests: `projectshelf_core` has unit tests for the checklist parser (`checklist.rs`); `projectshelf_github` replays GraphQL fixtures; `projectshelf_mcp` drives the server over a seeded temp DB. The UI crate has none.
 
 System deps may be required to build (GTK/X11/SSL) — see README "Linux Dependencies".
 
@@ -45,6 +50,7 @@ Three-crate Cargo workspace (edition 2024):
 
 - **`crates/projectshelf_core`** — pure logic library, no UI deps. `lib.rs` re-exports every module flat (`pub use ...::*`), so the UI imports everything as `projectshelf_core::{...}`.
 - **`crates/projectshelf_github`** — read-only GitHub Projects (v2) board client and cache, plus the `projectshelf-board` CLI. Boards are GraphQL-only; HTTP is blocking `ureq` behind a `Transport` trait so tests replay JSON fixtures (`tests/fixtures/`). Items are cached in `board_items`/`board_meta` tables in the same `projman.sqlite` (its own `CREATE TABLE IF NOT EXISTS`, not in `db.rs`). `spawn_sync` runs a sync on a std thread and returns an mpsc receiver, matching the scan pattern. Token order: `$PROJECTSHELF_GITHUB_TOKEN` → keyring via `secret-tool` → `$GITHUB_TOKEN`/`$GH_TOKEN` → `gh auth token`. Fine-grained tokens can't read user-owned boards. The GraphQL `state` field is aliased (`issueState`/`prState`) because the two enum types conflict; validate query changes against GitHub's schema.
+- **`crates/projectshelf_mcp`** — `projectshelf-mcp`, a read-only local MCP server (JSON-RPC 2.0 over stdio, one message per line; stdout carries protocol only, logs go to stderr). `lib.rs` is the protocol (`Server::handle`, version negotiation over `PROTOCOL_VERSIONS`, `run_stdio`); `tools.rs` has the tools over a `Store` (core `Database` + `BoardCache` + `BoardRef`). Every tool carries `readOnlyHint`; `sync_board` is the only one that touches the network and is off when `allow_network` is false (tests). Tests in `tests/server.rs` drive it over a seeded temp DB (`Database::open_at`).
 - **`crates/projectshelf_ui`** — the `projectshelf` binary. `app.rs` holds `ProjectShelfApp` (state, scan/watch plumbing, `update`); its methods are split across child modules in `app/` (`list`, `details`, `roadmap`, `export`, `settings`, `watcher`, `widgets`), which see the struct's private fields. `theme.rs` owns the look: palette constants, bundled Noto Sans + Phosphor icons (`theme::icon::*`; use these, not emoji, which render as boxes without an emoji font; Phosphor must stay *after* Noto in the font chain because it also maps ASCII), and shared widgets (`card`, `tabs`, `pill`, `dot`, `section`, `caption`). Use theme colours rather than ad-hoc `Color32::from_rgb`. `board.rs` holds the board UI (`BoardState`: cache load, `spawn_sync` polling, the top-level Board screen behind `MainView::Board`, the per-project `DetailTab::Board`, and per-repo counts for list badges). Roadmap progress prefers the repo's board issues (`view::issue_progress`, issues only, done = closed or Done) over `ROADMAP.md` checkboxes; `render_roadmap` shows the issue bar first and the checklist below as narrative. Grouping/filtering logic is in `projectshelf_github::view` so it's unit-tested and shared with the CLI. `main.rs` is just the eframe bootstrap.
 
 ### Scan pipeline (`discover.rs`)

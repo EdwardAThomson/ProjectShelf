@@ -132,7 +132,7 @@ impl BoardState {
                 ui.label(muted("Syncing with GitHub…"));
             } else {
                 if ui
-                    .button("⟳ Sync")
+                    .button(format!("{}  Sync", crate::theme::icon::ARROWS_CLOCKWISE))
                     .on_hover_text("Fetch the board from GitHub")
                     .clicked()
                 {
@@ -146,7 +146,7 @@ impl BoardState {
             }
         });
         if let Some(e) = &self.last_error {
-            ui.label(egui::RichText::new(e).color(egui::Color32::from_rgb(230, 120, 110)));
+            ui.label(egui::RichText::new(e).color(crate::theme::ALERT));
         }
     }
 
@@ -263,7 +263,7 @@ impl BoardState {
 }
 
 fn muted(text: &str) -> egui::RichText {
-    egui::RichText::new(text).color(egui::Color32::GRAY).small()
+    crate::theme::caption(text)
 }
 
 fn short_repo(repo: &str) -> &str {
@@ -273,15 +273,15 @@ fn short_repo(repo: &str) -> &str {
 /// Accent colour per status, so columns read at a glance.
 pub fn status_color(status: &str) -> egui::Color32 {
     match status.to_lowercase().as_str() {
-        "in progress" => egui::Color32::from_rgb(225, 190, 90),
-        "in review" => egui::Color32::from_rgb(170, 130, 230),
-        "ready" | "todo" => egui::Color32::from_rgb(110, 160, 240),
-        "done" => egui::Color32::from_rgb(120, 190, 130),
-        _ => egui::Color32::from_gray(150),
+        "in progress" => crate::theme::WARN,
+        "in review" => crate::theme::PURPLE,
+        "ready" | "todo" => crate::theme::INFO,
+        "done" => crate::theme::GOOD,
+        _ => crate::theme::MUTED,
     }
 }
 
-const WAITING_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 120, 110);
+const WAITING_COLOR: egui::Color32 = crate::theme::ALERT;
 
 fn column_header(ui: &mut egui::Ui, status: &str, count: usize) {
     ui.horizontal(|ui| {
@@ -298,10 +298,10 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
     let stroke_color = if waiting {
         WAITING_COLOR
     } else {
-        ui.visuals().widgets.noninteractive.bg_stroke.color
+        crate::theme::BORDER
     };
     let frame = egui::Frame::none()
-        .fill(ui.visuals().faint_bg_color)
+        .fill(crate::theme::SURFACE)
         .stroke(egui::Stroke::new(1.0_f32, stroke_color))
         .rounding(egui::Rounding::same(6.0))
         .inner_margin(egui::Margin::symmetric(10.0, 8.0));
@@ -321,14 +321,14 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
                     ItemKind::PullRequest => {
                         ui.label(pill(
                             if item.is_draft { "draft PR" } else { "PR" },
-                            egui::Color32::from_rgb(170, 130, 230),
+                            crate::theme::PURPLE,
                         ));
                     }
                     ItemKind::DraftIssue => {
-                        ui.label(pill("draft", egui::Color32::from_gray(150)));
+                        ui.label(pill("draft", crate::theme::MUTED));
                     }
                     ItemKind::Redacted => {
-                        ui.label(pill("hidden", egui::Color32::from_gray(150)));
+                        ui.label(pill("hidden", crate::theme::MUTED));
                     }
                     ItemKind::Issue => {}
                 }
@@ -337,7 +337,7 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
                     .as_deref()
                     .filter(|s| !s.eq_ignore_ascii_case("OPEN"))
                 {
-                    ui.label(pill(&state.to_lowercase(), egui::Color32::from_gray(150)));
+                    ui.label(pill(&state.to_lowercase(), crate::theme::MUTED));
                 }
             });
             ui.add(egui::Label::new(egui::RichText::new(&item.title)).wrap());
@@ -352,7 +352,7 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
                         let color = if l.eq_ignore_ascii_case(WAITING_LABEL) {
                             WAITING_COLOR
                         } else {
-                            egui::Color32::from_gray(160)
+                            crate::theme::MUTED
                         };
                         ui.label(pill(l, color));
                     }
@@ -416,11 +416,7 @@ pub fn render_issue_progress(ui: &mut egui::Ui, p: &IssueProgress) {
     if p.waiting > 0 {
         line.push_str(&format!(" · {} waiting on Ed", p.waiting));
     }
-    ui.label(
-        egui::RichText::new(line)
-            .color(egui::Color32::from_rgb(165, 165, 170))
-            .small(),
-    );
+    ui.label(egui::RichText::new(line).color(crate::theme::MUTED).small());
     if !p.open_by_status.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for (status, n) in &p.open_by_status {
@@ -436,10 +432,10 @@ pub fn progress_bar(ui: &mut egui::Ui, frac: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 10.0), egui::Sense::hover());
     let rounding = egui::Rounding::same(5.0);
     ui.painter()
-        .rect_filled(rect, rounding, egui::Color32::from_rgb(48, 50, 54));
+        .rect_filled(rect, rounding, crate::theme::BORDER);
     if frac > 0.0 {
         let filled = egui::Rect::from_min_size(rect.min, egui::vec2(bar_w * frac, rect.height()));
         ui.painter()
-            .rect_filled(filled, rounding, egui::Color32::from_rgb(96, 176, 112));
+            .rect_filled(filled, rounding, crate::theme::GOOD);
     }
 }

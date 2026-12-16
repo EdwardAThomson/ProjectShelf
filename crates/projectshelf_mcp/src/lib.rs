@@ -1,5 +1,5 @@
-//! A read-only [Model Context Protocol](https://modelcontextprotocol.io)
-//! server over ProjectShelf's local cache.
+//! A [Model Context Protocol](https://modelcontextprotocol.io) server over
+//! ProjectShelf's local cache. Read-only unless started with `--allow-writes`.
 //!
 //! It speaks JSON-RPC 2.0 over stdio, one message per line, which is how
 //! Claude Desktop, Claude Code, Cursor and other local MCP clients launch
@@ -21,9 +21,13 @@ pub const SERVER_NAME: &str = "projectshelf";
 
 const INSTRUCTIONS: &str = "ProjectShelf knows Ed's local projects (~/Projects: git state, \
 languages, roadmap progress) and caches his GitHub Projects board \"Octonion HQ\" (issues and PRs \
-with a Status, and a waiting-on-ed label for things only Ed can do). Everything is read-only. \
-Start with board_summary or list_projects. Data is as fresh as the last sync; call sync_board if \
+with a Status, and a waiting-on-ed label for things only Ed can do). Start with board_summary or list_projects. Data is as fresh as the last sync; call sync_board if \
 board_summary says it is stale.";
+
+const READ_ONLY_NOTE: &str = " Everything is read-only.";
+
+const WRITES_NOTE: &str = " Ed has allowed changes: set_item_status, set_waiting_on_ed and \
+comment_on_item act on GitHub as him. Change only what he asked for, and say what you changed.";
 
 pub struct Server {
     store: Store,
@@ -47,7 +51,7 @@ impl Server {
         let result = match method {
             "initialize" => Ok(self.initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools::definitions() })),
+            "tools/list" => Ok(json!({ "tools": tools::definitions(self.store.allow_writes) })),
             "tools/call" => self.call_tool(&params),
             "resources/list" => Ok(json!({ "resources": [] })),
             "prompts/list" => Ok(json!({ "prompts": [] })),
@@ -74,13 +78,16 @@ impl Server {
                 "title": "ProjectShelf",
                 "version": env!("CARGO_PKG_VERSION"),
             },
-            "instructions": INSTRUCTIONS,
+            "instructions": format!(
+                "{INSTRUCTIONS}{}",
+                if self.store.allow_writes { WRITES_NOTE } else { READ_ONLY_NOTE }
+            ),
         })
     }
 
     fn call_tool(&mut self, params: &Value) -> Result<Value, (i64, String)> {
         let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-        if !tools::exists(name) {
+        if !tools::exists(name, self.store.allow_writes) {
             return Err((-32602, format!("Unknown tool: {name}")));
         }
         let args = params

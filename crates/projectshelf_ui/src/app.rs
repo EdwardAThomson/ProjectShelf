@@ -167,7 +167,7 @@ impl ProjectShelfApp {
             last_interaction: None,
             prewarm_rx: None,
             was_focused: false,
-            board: BoardState::new(),
+            board: BoardState::with_writes(settings.allow_board_writes),
             board_version_seen: 0,
             main_view: MainView::Project,
         };

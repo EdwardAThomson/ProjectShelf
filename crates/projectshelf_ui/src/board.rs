@@ -1,14 +1,16 @@
 //! The GitHub board: background sync, the top-level Board screen, the
 //! per-project Board tab, and the list-row badge counts.
 //!
-//! Read-only. Data comes from the `board_items` cache that
-//! `projectshelf_github` fills; the UI never blocks on the network.
+//! Data comes from the `board_items` cache that `projectshelf_github` fills;
+//! the UI never blocks on the network. Read-only unless "Allow changes to
+//! the board" is on in Settings: then a right-click on a card can move it to
+//! another Status or toggle waiting-on-ed, on a background thread.
 
 use eframe::egui;
 use projectshelf_github::{
     BoardCache, BoardItem, BoardMeta, BoardRef, IssueProgress, ItemFilter, ItemKind, RepoCounts,
-    SyncSummary, WAITING_LABEL, active_repos, counts_by_repo, group_by_status, now_unix,
-    progress_by_repo, spawn_sync,
+    STATUS_ORDER, SyncSummary, WAITING_LABEL, active_repos, counts_by_repo, group_by_status,
+    now_unix, progress_by_repo, spawn_sync,
 };
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -27,6 +29,9 @@ pub struct BoardState {
     /// Issue-based roadmap progress per repo (lowercased `owner/name`).
     pub progress: HashMap<String, IssueProgress>,
     repos: Vec<String>,
+    /// Statuses for the "Move to" menu: those in use on this board, in
+    /// board order.
+    statuses: Vec<String>,
     sync_rx: Option<Receiver<Result<SyncSummary, String>>>,
     pub last_error: Option<String>,
     pub warnings: Vec<String>,
@@ -34,6 +39,58 @@ pub struct BoardState {
     filter: ItemFilter,
     /// Bumped whenever `items` change, so the project list can rebuild badges.
     pub version: u64,
+    /// "Allow changes to the board" from Settings.
+    pub allow_writes: bool,
+    write_rx: Option<Receiver<Result<String, String>>>,
+    /// Item id of the change in flight, to show a spinner on its card.
+    writing: Option<String>,
+    /// Result of the last change, shown under the sync bar.
+    write_notice: Option<Result<String, String>>,
+}
+
+/// A change picked from a card's right-click menu.
+#[derive(Debug, Clone)]
+enum Change {
+    Status(BoardItem, String),
+    Waiting(BoardItem, bool),
+}
+
+impl Change {
+    fn describe(&self) -> String {
+        match self {
+            Change::Status(i, s) => format!("{} moved to {s}", i.reference()),
+            Change::Waiting(i, true) => format!("{} marked waiting on Ed", i.reference()),
+            Change::Waiting(i, false) => format!("{} no longer waiting on Ed", i.reference()),
+        }
+    }
+
+    /// Apply on GitHub and mirror into the cache. Runs off the UI thread.
+    fn run(self, board: BoardRef) -> Result<String, String> {
+        let done = self.describe();
+        let reference = match &self {
+            Change::Status(i, _) | Change::Waiting(i, _) => i.reference(),
+        };
+        let failed = |e: String| format!("Couldn't update {reference}: {e}");
+        let token = projectshelf_github::find_token().map_err(|e| failed(e.to_string()))?;
+        let client = projectshelf_github::GithubClient::with_token(token);
+        let mut cache = BoardCache::open_default().map_err(|e| failed(e.to_string()))?;
+        match self {
+            Change::Status(item, status) => {
+                projectshelf_github::apply_status(&client, &mut cache, &board, &item, &status)
+                    .map(|_| ())
+            }
+            Change::Waiting(item, on) => projectshelf_github::apply_label(
+                &client,
+                &mut cache,
+                &board,
+                &item,
+                WAITING_LABEL,
+                on,
+            ),
+        }
+        .map(|()| done)
+        .map_err(|e| failed(e.to_string()))
+    }
 }
 
 impl BoardState {
@@ -49,11 +106,16 @@ impl BoardState {
             counts: HashMap::new(),
             progress: HashMap::new(),
             repos: Vec::new(),
+            statuses: Vec::new(),
             sync_rx: None,
             last_error: None,
             warnings: Vec::new(),
             filter: ItemFilter::default(),
             version: 0,
+            allow_writes: false,
+            write_rx: None,
+            writing: None,
+            write_notice: None,
         };
         match BoardCache::open_default() {
             Ok(c) => state.cache = Some(c),
@@ -68,6 +130,13 @@ impl BoardState {
             state.start_sync();
         }
         state
+    }
+
+    pub fn with_writes(allow_writes: bool) -> Self {
+        BoardState {
+            allow_writes,
+            ..Self::new()
+        }
     }
 
     pub fn is_syncing(&self) -> bool {
@@ -88,11 +157,47 @@ impl BoardState {
         self.counts = counts_by_repo(&self.items);
         self.progress = progress_by_repo(&self.items);
         self.repos = active_repos(&self.items);
+        self.statuses = statuses_in_use(&self.items);
         self.version = self.version.wrapping_add(1);
     }
 
-    /// Drain the sync channel. Call once per frame.
+    /// Start a change on a background thread (one at a time).
+    fn start_write(&mut self, change: Change) {
+        if self.write_rx.is_some() || !self.allow_writes {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let board = self.board.clone();
+        self.writing = Some(match &change {
+            Change::Status(i, _) | Change::Waiting(i, _) => i.item_id.clone(),
+        });
+        self.write_notice = None;
+        std::thread::spawn(move || {
+            let _ = tx.send(change.run(board));
+        });
+        self.write_rx = Some(rx);
+    }
+
+    fn poll_write(&mut self) {
+        let Some(rx) = &self.write_rx else { return };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("The change stopped unexpectedly.".into())
+            }
+        };
+        self.write_rx = None;
+        self.writing = None;
+        if result.is_ok() {
+            self.reload();
+        }
+        self.write_notice = Some(result);
+    }
+
+    /// Drain the sync and write channels. Call once per frame.
     pub fn poll(&mut self) {
+        self.poll_write();
         let Some(rx) = &self.sync_rx else { return };
         match rx.try_recv() {
             Ok(Ok(summary)) => {
@@ -147,6 +252,30 @@ impl BoardState {
         });
         if let Some(e) = &self.last_error {
             ui.label(egui::RichText::new(e).color(crate::theme::ALERT));
+        }
+        if self.write_rx.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(muted("Updating GitHub…"));
+            });
+        }
+        match &self.write_notice {
+            Some(Ok(done)) => {
+                ui.label(egui::RichText::new(format!("{done}.")).color(crate::theme::GOOD));
+            }
+            Some(Err(e)) => {
+                ui.label(egui::RichText::new(e).color(crate::theme::ALERT));
+            }
+            None => {}
+        }
+    }
+
+    fn card_opts(&self, show_repo: bool) -> CardOpts<'_> {
+        CardOpts {
+            show_repo,
+            statuses: &self.statuses,
+            editable: self.allow_writes && self.write_rx.is_none(),
+            writing: self.writing.as_deref(),
         }
     }
 
@@ -208,7 +337,8 @@ impl BoardState {
             ui.label(muted("No items match these filters."));
             return;
         }
-        let show_repo = self.filter.repo.is_none();
+        let opts = self.card_opts(self.filter.repo.is_none());
+        let mut change = None;
         egui::ScrollArea::horizontal()
             .id_source("board_columns")
             .auto_shrink([false; 2])
@@ -223,7 +353,9 @@ impl BoardState {
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     for item in items {
-                                        item_card(ui, item, show_repo);
+                                        if let Some(c) = item_card(ui, item, &opts) {
+                                            change = Some(c);
+                                        }
                                     }
                                 });
                         });
@@ -231,6 +363,10 @@ impl BoardState {
                     }
                 });
             });
+        drop(groups);
+        if let Some(c) = change {
+            self.start_write(c);
+        }
     }
 
     /// The per-project Board tab.
@@ -252,14 +388,44 @@ impl BoardState {
             ui.label(muted(&format!("No open items from {repo} on the board.")));
             return;
         }
+        let opts = self.card_opts(false);
+        let mut change = None;
         for (status, items) in &groups {
             column_header(ui, status, items.len());
             for item in items {
-                item_card(ui, item, false);
+                if let Some(c) = item_card(ui, item, &opts) {
+                    change = Some(c);
+                }
             }
             ui.add_space(8.0);
         }
+        drop(groups);
+        if let Some(c) = change {
+            self.start_write(c);
+        }
     }
+}
+
+/// Status values seen on the board, the usual ones first in their usual
+/// order, then any others. Falls back to the usual list for an empty board.
+fn statuses_in_use(items: &[BoardItem]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for s in items.iter().filter_map(|i| i.status.as_deref()) {
+        if !seen.iter().any(|x| x.eq_ignore_ascii_case(s)) {
+            seen.push(s.to_string());
+        }
+    }
+    if seen.is_empty() {
+        return STATUS_ORDER.iter().map(|s| s.to_string()).collect();
+    }
+    let rank = |s: &str| {
+        STATUS_ORDER
+            .iter()
+            .position(|o| o.eq_ignore_ascii_case(s))
+            .unwrap_or(STATUS_ORDER.len())
+    };
+    seen.sort_by_key(|s| rank(s));
+    seen
 }
 
 fn muted(text: &str) -> egui::RichText {
@@ -293,7 +459,18 @@ fn column_header(ui: &mut egui::Ui, status: &str, count: usize) {
     });
 }
 
-fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
+struct CardOpts<'a> {
+    show_repo: bool,
+    statuses: &'a [String],
+    /// Offer the right-click menu.
+    editable: bool,
+    /// Item id with a change in flight.
+    writing: Option<&'a str>,
+}
+
+/// One card. Returns a change picked from its right-click menu.
+fn item_card(ui: &mut egui::Ui, item: &BoardItem, opts: &CardOpts) -> Option<Change> {
+    let show_repo = opts.show_repo;
     let waiting = item.has_label(WAITING_LABEL);
     let stroke_color = if waiting {
         WAITING_COLOR
@@ -339,6 +516,9 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
                 {
                     ui.label(pill(&state.to_lowercase(), crate::theme::MUTED));
                 }
+                if opts.writing == Some(item.item_id.as_str()) {
+                    ui.spinner();
+                }
             });
             ui.add(egui::Label::new(egui::RichText::new(&item.title)).wrap());
             let labels: Vec<&String> = item
@@ -361,11 +541,45 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
         })
         .response
         .interact(egui::Sense::click());
-    let resp = if let Some(url) = &item.url {
-        resp.on_hover_text(format!("Open {url}"))
-    } else {
-        resp
+    let hint = match (&item.url, opts.editable) {
+        (Some(url), true) => Some(format!("Open {url}\nRight-click to change")),
+        (Some(url), false) => Some(format!("Open {url}")),
+        (None, true) => Some("Right-click to change".to_string()),
+        (None, false) => None,
     };
+    let resp = match hint {
+        Some(h) => resp.on_hover_text(h),
+        None => resp,
+    };
+    let mut change = None;
+    if opts.editable {
+        resp.context_menu(|ui| {
+            ui.label(muted("Move to"));
+            let current = item.status.as_deref().unwrap_or("");
+            for s in opts.statuses {
+                let here = s.eq_ignore_ascii_case(current);
+                let text = egui::RichText::new(format!("{}  {s}", crate::theme::icon::CIRCLE))
+                    .color(if here { crate::theme::FAINT } else { status_color(s) });
+                if ui.add_enabled(!here, egui::Button::new(text)).clicked() {
+                    change = Some(Change::Status(item.clone(), s.clone()));
+                    ui.close_menu();
+                }
+            }
+            if matches!(item.kind, ItemKind::Issue | ItemKind::PullRequest) {
+                ui.separator();
+                let waiting = item.has_label(WAITING_LABEL);
+                let text = if waiting {
+                    "No longer waiting on Ed"
+                } else {
+                    "Mark waiting on Ed"
+                };
+                if ui.button(text).clicked() {
+                    change = Some(Change::Waiting(item.clone(), !waiting));
+                    ui.close_menu();
+                }
+            }
+        });
+    }
     if resp.clicked()
         && let Some(url) = &item.url
     {
@@ -375,6 +589,7 @@ fn item_card(ui: &mut egui::Ui, item: &BoardItem, show_repo: bool) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     ui.add_space(4.0);
+    change
 }
 
 fn pill(text: &str, color: egui::Color32) -> egui::RichText {

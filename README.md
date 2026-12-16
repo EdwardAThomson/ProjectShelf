@@ -112,8 +112,9 @@ ProjectShelf/
 │   │       ├── cache.rs        # board_items / board_meta tables
 │   │       ├── token.rs        # Token lookup (env, keyring, gh CLI)
 │   │       ├── sync.rs         # Fetch-and-cache, background helper
+│   │       ├── write.rs        # Status, waiting-on-ed and comments (behind a switch)
 │   │       └── bin/projectshelf-board.rs  # CLI
-│   ├── projectshelf_mcp/       # Read-only local MCP server
+│   ├── projectshelf_mcp/       # Local MCP server (read-only by default)
 │   │   └── src/
 │   │       ├── lib.rs          # JSON-RPC over stdio, MCP handshake
 │   │       ├── tools.rs        # The tools
@@ -158,11 +159,11 @@ GitHub does not let fine-grained tokens (`github_pat_…`) read boards owned by 
 - the gh CLI, after `gh auth refresh -s read:project` (nothing else to store), or
 - a classic token with `read:project`, plus `repo` if the board has items from private repos (without it those items show as hidden).
 
-ProjectShelf only reads the board; nothing is written to GitHub.
+**Changing the board (off by default).** Turn on **Allow changes to the board** in Settings, then right-click a card on the Board screen or a project's Board tab to move it to another status or mark it waiting on Ed (or not). The change is made on GitHub in the background and shows at once; if GitHub refuses it, the card stays put and the error shows under the Sync button. Changes need a token that can write: with the gh CLI, `gh auth refresh -s project,repo`; with a classic token, the `project` and `repo` scopes. With the switch off, ProjectShelf only reads.
 
 ## Local MCP server (for AI models)
 
-`projectshelf-mcp` lets any local MCP client (Claude Desktop, Claude Code, Cursor, local models behind an MCP-capable runner) ask about your projects and the board. It reads ProjectShelf's local cache, so the client needs no GitHub token or setup of its own. It is read-only: it changes nothing on disk or on GitHub.
+`projectshelf-mcp` lets any local MCP client (Claude Desktop, Claude Code, Cursor, local models behind an MCP-capable runner) ask about your projects and the board. It reads ProjectShelf's local cache, so the client needs no GitHub token or setup of its own. By default it is read-only: it changes nothing on disk or on GitHub.
 
 Build it once:
 
@@ -199,6 +200,16 @@ Tools:
 | `list_projects` | Projects in `~/Projects` with git state, language, roadmap progress and open board items (`query` filters by name) |
 | `get_project` | One project in full: health, languages, notes, tags, open `ROADMAP.md` sections and its board items |
 | `sync_board` | Fetch a fresh copy of the board from GitHub (read-only; needs the token described above) |
+
+**Letting a model change the board.** Add `--allow-writes` to the command, for example `claude mcp add projectshelf -- /path/to/projectshelf-mcp --allow-writes`, or `"args": ["--allow-writes"]` in the JSON config. Three more tools appear, acting on GitHub as the token's owner (the token needs the scopes above):
+
+| Tool | What it does |
+|---|---|
+| `set_item_status` | Move an item (`ProjectShelf#10`, `owner/repo#10` or its URL) to another status |
+| `set_waiting_on_ed` | Add or remove the `waiting-on-ed` label |
+| `comment_on_item` | Comment on the item's issue or PR |
+
+Without the flag these tools aren't offered, and calls to them are refused.
 
 Data is as fresh as the last sync by the app, `projectshelf-board sync` or `sync_board`; `board_summary` says when the copy is more than 6 hours old. Projects come from the app's last scan, so open ProjectShelf once before using it.
 

@@ -69,35 +69,35 @@ pub fn apply(ctx: &egui::Context) {
     v.faint_bg_color = SURFACE;
     v.code_bg_color = BG;
     v.hyperlink_color = ACCENT;
-    v.window_stroke = Stroke::new(1.0, BORDER);
+    v.window_stroke = Stroke::new(1.0_f32, BORDER);
     v.window_rounding = Rounding::same(8.0);
     v.menu_rounding = Rounding::same(8.0);
     v.indent_has_left_vline = false;
     v.selection.bg_fill = ACCENT_DIM;
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     v.override_text_color = None;
 
     let r = Rounding::same(6.0);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = PANEL;
     w.noninteractive.weak_bg_fill = PANEL;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     w.noninteractive.rounding = r;
     w.inactive.bg_fill = SURFACE;
     w.inactive.weak_bg_fill = SURFACE;
-    w.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    w.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     w.inactive.rounding = r;
     w.hovered.bg_fill = SURFACE_HOVER;
     w.hovered.weak_bg_fill = SURFACE_HOVER;
-    w.hovered.bg_stroke = Stroke::new(1.0, FAINT);
-    w.hovered.fg_stroke = Stroke::new(1.0, TEXT_STRONG);
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, FAINT);
+    w.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_STRONG);
     w.hovered.rounding = r;
     w.active.bg_fill = ACCENT_DIM;
     w.active.weak_bg_fill = ACCENT_DIM;
-    w.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    w.active.fg_stroke = Stroke::new(1.0, TEXT_STRONG);
+    w.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+    w.active.fg_stroke = Stroke::new(1.0_f32, TEXT_STRONG);
     w.active.rounding = r;
     w.open = w.active;
 
@@ -198,7 +198,7 @@ pub fn tabs<T: PartialEq + Copy>(
                 let y = r.bottom() + 5.0;
                 ui.painter().line_segment(
                     [egui::pos2(r.left(), y), egui::pos2(r.right(), y)],
-                    Stroke::new(2.0, ACCENT),
+                    Stroke::new(2.0_f32, ACCENT),
                 );
             }
             if resp.clicked() && !selected {
@@ -212,7 +212,7 @@ pub fn tabs<T: PartialEq + Copy>(
     let x = ui.max_rect().x_range();
     ui.painter().line_segment(
         [egui::pos2(x.min, line_y), egui::pos2(x.max, line_y)],
-        Stroke::new(1.0, BORDER),
+        Stroke::new(1.0_f32, BORDER),
     );
     ui.add_space(10.0);
     changed
@@ -232,7 +232,7 @@ pub fn dot(ui: &mut egui::Ui, color: Color32, radius: f32) -> egui::Response {
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::none()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .rounding(Rounding::same(8.0))
         .inner_margin(egui::Margin::same(12.0))
         .show(ui, |ui| {

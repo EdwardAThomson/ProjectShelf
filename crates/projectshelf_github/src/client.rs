@@ -18,6 +18,18 @@ pub trait Transport {
     fn post_graphql(&self, body: &Value) -> Result<Value, GithubError>;
 }
 
+impl<T: Transport + ?Sized> Transport for &T {
+    fn post_graphql(&self, body: &Value) -> Result<Value, GithubError> {
+        (**self).post_graphql(body)
+    }
+}
+
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn post_graphql(&self, body: &Value) -> Result<Value, GithubError> {
+        (**self).post_graphql(body)
+    }
+}
+
 /// Response headers that matter for diagnosing a token.
 #[derive(Debug, Clone, Default)]
 pub struct TokenInfo {
